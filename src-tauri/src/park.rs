@@ -19,8 +19,12 @@ const OVERPASS_URLS: &[&str] = &[
     "https://overpass.kumi.systems/api/interpreter",
 ];
 /// Searching by name worldwide takes Overpass over a minute (often a
-/// timeout), so search goes to Nominatim; downloads stay on Overpass.
+/// timeout), so search goes to Nominatim (then Photon); downloads stay
+/// on Overpass.
 const NOMINATIM_URL: &str = "https://nominatim.openstreetmap.org/search";
+/// Nominatim matches names exactly; Photon forgives typos such as
+/// "Straved Rock", so it is asked when Nominatim finds no park.
+const PHOTON_URL: &str = "https://photon.komoot.io/api/";
 const USER_AGENT: &str = "hd-trail-visualizer";
 /// How far past the park boundary to download, in metres.
 const MARGIN_M: f64 = 500.0;
@@ -174,14 +178,78 @@ pub async fn search(query: &str) -> Result<Vec<Candidate>, String> {
     if q.is_empty() {
         return Ok(vec![]);
     }
-    let res = client()?
+    let client = client()?;
+    let res = client
         .get(NOMINATIM_URL)
         .query(&[("q", q), ("format", "jsonv2"), ("limit", "20")])
         .send()
         .await
         .map_err(http_error)?;
     let body: Value = serde_json::from_str(&check(res).await?).map_err(|e| e.to_string())?;
-    Ok(parse_search(&body))
+    let found = parse_search(&body);
+    if !found.is_empty() {
+        return Ok(found);
+    }
+    let res = client
+        .get(PHOTON_URL)
+        .query(&[("q", q), ("limit", "20")])
+        .send()
+        .await
+        .map_err(http_error)?;
+    let body: Value = serde_json::from_str(&check(res).await?).map_err(|e| e.to_string())?;
+    Ok(parse_photon(&body))
+}
+
+fn is_park(kind: &str) -> bool {
+    matches!(
+        kind,
+        "boundary=protected_area" | "leisure=nature_reserve" | "leisure=park"
+    )
+}
+
+/// The same parks as `parse_search`, from Photon's GeoJSON answer.
+fn parse_photon(body: &Value) -> Vec<Candidate> {
+    let mut seen = HashSet::new();
+    let mut out = vec![];
+    for f in body["features"].as_array().into_iter().flatten() {
+        let p = &f["properties"];
+        let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
+        let kind = format!("{}={}", s("osm_key"), s("osm_value"));
+        let osm_type = match s("osm_type") {
+            "W" => "way",
+            "R" => "relation",
+            _ => continue,
+        };
+        let Some(id) = p.get("osm_id").and_then(Value::as_u64) else {
+            continue;
+        };
+        // Photon's extent is [west, north, east, south].
+        let ext: Vec<f64> = p["extent"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_f64)
+            .collect();
+        let [w, n, e, s_] = ext[..] else { continue };
+        let osm_id = format!("{osm_type}/{id}");
+        if !is_park(&kind) || s("name").is_empty() || !seen.insert(osm_id.clone()) {
+            continue;
+        }
+        let place = ["county", "state", "country"]
+            .map(s)
+            .into_iter()
+            .filter(|v| !v.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push(Candidate {
+            osm_id,
+            name: s("name").to_string(),
+            kind,
+            place,
+            bbox: [w, s_, e, n],
+        });
+    }
+    out
 }
 
 /// Keeps parks with an outline: ways and relations tagged as a park,
@@ -193,15 +261,11 @@ fn parse_search(body: &Value) -> Vec<Candidate> {
     for r in body.as_array().into_iter().flatten() {
         let s = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("");
         let kind = format!("{}={}", s("category"), s("type"));
-        let is_park = matches!(
-            kind.as_str(),
-            "boundary=protected_area" | "leisure=nature_reserve" | "leisure=park"
-        );
         let osm_type = s("osm_type");
         let Some(id) = r.get("osm_id").and_then(Value::as_u64) else {
             continue;
         };
-        if !is_park || !matches!(osm_type, "way" | "relation") {
+        if !is_park(&kind) || !matches!(osm_type, "way" | "relation") {
             continue;
         }
         let bb: Vec<f64> = r
@@ -737,6 +801,29 @@ mod tests {
             [-86.2824421, 39.0919251, -86.1691433, 39.2004758]
         );
     }
+
+    #[test]
+    fn photon_finds_parks_despite_typos() {
+        // Trimmed from Photon's answer to "Straved rock state park".
+        let body = json!({"features": [
+            {"properties": {"osm_type": "R", "osm_id": 6421401u64, "osm_key": "leisure",
+             "osm_value": "nature_reserve", "name": "Starved Rock State Park", "county": "LaSalle",
+             "state": "Illinois", "country": "United States",
+             "extent": [-89.0659939, 41.3270646, -88.9331981, 41.298128]}},
+            {"properties": {"osm_type": "W", "osm_id": 224317463u64, "osm_key": "information",
+             "osm_value": "office", "name": "Starved Rock State Park Visitors Center",
+             "extent": [-89.0, 41.3, -88.9, 41.2]}},
+            {"properties": {"osm_type": "N", "osm_id": 1u64, "osm_key": "leisure",
+             "osm_value": "park", "name": "Point park"}}
+        ]});
+        let c = parse_photon(&body);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].osm_id, "relation/6421401");
+        assert_eq!(c[0].name, "Starved Rock State Park");
+        assert_eq!(c[0].place, "LaSalle, Illinois, United States");
+        assert_eq!(c[0].bbox, [-89.0659939, 41.298128, -88.9331981, 41.3270646]);
+    }
+
     /// Checks a real Overpass answer saved outside the repo:
     /// `HDTV_OVERPASS_JSON=/path/to/answer.json cargo test -- --ignored`.
     /// With `HDTV_PARK_OUT` set it also writes the park file there.

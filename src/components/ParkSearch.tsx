@@ -92,9 +92,7 @@ export function ParkSearch({ parks }: { parks: Parks }) {
         </Button>
       </form>
       {error && <p {...stylex.props(ui.error)}>搜索失败：{error}</p>}
-      {results && results.length === 0 && (
-        <p {...stylex.props(ui.note)}>没有找到带边界的公园。试试完整的名字，比如加上 State Park。</p>
-      )}
+      {results && results.length === 0 && <p {...stylex.props(ui.note)}>没找到。检查一下拼写，或者换个写法。</p>}
       {results && results.length > 0 && (
         <ul {...stylex.props(ui.card, styles.list)}>
           {results.map((c) => {

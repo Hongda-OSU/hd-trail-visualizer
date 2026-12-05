@@ -17,7 +17,7 @@ Work in progress: parks and the hand-drawn map work; tracing trips and exporting
 - Frontend: React, TypeScript, StyleX
 - Map drawing: rough.js (SVG), d3-zoom
 - Core: Rust (park search, download and simplification)
-- Map data: OpenStreetMap via Nominatim and Overpass
+- Map data: OpenStreetMap via Nominatim, Photon and Overpass
 
 ## Getting Started
 

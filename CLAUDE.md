@@ -5,7 +5,7 @@ Personal macOS app that draws hiking and driving trips on a hand-drawn OpenStree
 ## Stack
 
 - Package manager: **pnpm** (not npm, not yarn)
-- Park search uses Nominatim, not Overpass; downloads use Overpass
+- Park search uses Nominatim, then Photon for typos, never Overpass; downloads use Overpass
 
 ## Commands
 
