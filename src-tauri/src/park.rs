@@ -764,4 +764,20 @@ mod tests {
                 .any(|f| f["properties"]["name"] == "Ogle Lake")
         );
     }
+    /// Talks to Nominatim and Overpass and writes the park file into
+    /// the app's data folder, as the app's download does:
+    /// `cargo test -- --ignored downloads_brown_county`.
+    #[tokio::test]
+    #[ignore = "uses the network and writes to the app data folder"]
+    async fn downloads_brown_county() {
+        let found = search("Brown County State Park").await.unwrap();
+        assert!(
+            found.iter().any(|c| c.osm_id == "way/280173685"),
+            "{found:?}"
+        );
+        let p = download("way/280173685").await.unwrap();
+        assert_eq!(p.id, "way-280173685");
+        assert!(list().unwrap().iter().any(|s| s.id == p.id));
+        assert!(load(&p.id).unwrap().features.len() > 1000);
+    }
 }
