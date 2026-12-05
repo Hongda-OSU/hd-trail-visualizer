@@ -16,6 +16,35 @@ const DOWNLOAD_MARGIN_M = 500;
 const HOVER_PX = 8;
 const MAX_ZOOM = 4;
 
+// Zoomed out below 1, lines keep their zoom-1 width on screen and labels
+// their zoom-1 size (see `keepLabelSize`), so the whole park stays
+// readable; from 1 up the map scales as drawn, which is what exports
+// show. Plain CSS because StyleX cannot reach into the generated SVG.
+const ZOOMED_OUT_CSS = ".zoomed-out path { vector-effect: non-scaling-stroke; }";
+
+/**
+ * Scales each label by 1/k about its own anchor. WebKit ignores
+ * `transform-box` on SVG text, so CSS would scale them about the map's
+ * corner instead.
+ */
+function keepLabelSize(view: SVGGElement) {
+  const labels = [...view.querySelectorAll<SVGTextElement>('[data-layer="labels"] text')].map((el) => ({
+    el,
+    x: el.getAttribute("x"),
+    y: el.getAttribute("y"),
+  }));
+  let last = 1;
+  return (k: number) => {
+    const s = Math.max(1, 1 / k);
+    if (s === last) return;
+    last = s;
+    for (const { el, x, y } of labels) {
+      if (s === 1) el.removeAttribute("transform");
+      else el.setAttribute("transform", `translate(${x} ${y}) scale(${s}) translate(${-x!} ${-y!})`);
+    }
+  };
+}
+
 const styles = stylex.create({
   root: {
     position: "relative",
@@ -98,13 +127,19 @@ export function MapCanvas({ park }: { park: Park }) {
   useEffect(() => {
     const svgEl = svgRef.current!;
     const svg = select(svgEl);
+    const sizeLabels = keepLabelSize(viewRef.current!);
     const { fitK, t } = fit();
     const behavior = zoom<SVGSVGElement, unknown>()
       .scaleExtent([fitK * 0.8, MAX_ZOOM])
       // Wheel events zoom only when pinching (ctrlKey); scrolling pans below.
       .filter((e: Event) => (e.type === "wheel" ? (e as WheelEvent).ctrlKey : !(e as MouseEvent).button))
       .on("zoom", (e: D3ZoomEvent<SVGSVGElement, unknown>) => {
-        viewRef.current?.setAttribute("transform", e.transform.toString());
+        const view = viewRef.current;
+        if (view) {
+          view.setAttribute("transform", e.transform.toString());
+          view.classList.toggle("zoomed-out", e.transform.k < 1);
+        }
+        sizeLabels(e.transform.k);
         setHover(null);
       });
     zoomRef.current = behavior;
@@ -151,6 +186,7 @@ export function MapCanvas({ park }: { park: Park }) {
         aria-label={`${park.name} 的手绘地图`}
         {...stylex.props(styles.svg)}
       >
+        <style>{ZOOMED_OUT_CSS}</style>
         <g ref={viewRef}>
           <g dangerouslySetInnerHTML={{ __html: base.svg }} />
           {hovered && (
