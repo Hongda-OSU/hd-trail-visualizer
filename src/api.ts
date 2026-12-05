@@ -35,7 +35,9 @@ export function errorText(e: unknown): string {
   return String(e);
 }
 
-/** `2026-12-05T05:13:09Z` → `2026-12-05`. */
+/** A UTC timestamp as the local calendar day: `2026-12-05T05:13:09Z` → `2026-12-04` in Chicago. */
 export function day(iso: string): string {
-  return iso.slice(0, 10);
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
