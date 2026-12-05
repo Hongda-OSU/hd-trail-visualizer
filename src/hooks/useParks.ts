@@ -1,0 +1,62 @@
+// The downloaded parks, and downloads in flight. Lives in App so a
+// download keeps going when you switch pages.
+import { useCallback, useEffect, useState } from "react";
+import { api, errorText, type ParkSummary } from "../api";
+
+export interface Download {
+  osmId: string;
+  name: string;
+  startedAt: number;
+  error?: string;
+}
+
+function without<T>(map: Record<string, T>, key: string): Record<string, T> {
+  const next = { ...map };
+  delete next[key];
+  return next;
+}
+
+export function useParks() {
+  const [parks, setParks] = useState<ParkSummary[]>([]);
+  const [listError, setListError] = useState<string | null>(null);
+  const [downloads, setDownloads] = useState<Record<string, Download>>({});
+  /** Bumped per park id when a download replaces its file. */
+  const [revisions, setRevisions] = useState<Record<string, number>>({});
+
+  const refresh = useCallback(() => {
+    api.listParks().then(
+      (list) => {
+        setParks(list);
+        setListError(null);
+      },
+      (e) => setListError(errorText(e)),
+    );
+  }, []);
+
+  useEffect(refresh, [refresh]);
+
+  const download = useCallback(
+    async (osmId: string, name: string) => {
+      setDownloads((d) => ({ ...d, [osmId]: { osmId, name, startedAt: Date.now() } }));
+      try {
+        const park = await api.downloadPark(osmId);
+        setDownloads((d) => without(d, osmId));
+        setRevisions((r) => ({ ...r, [park.id]: (r[park.id] ?? 0) + 1 }));
+        refresh();
+        return park;
+      } catch (e) {
+        setDownloads((d) => ({ ...d, [osmId]: { ...d[osmId], error: errorText(e) } }));
+        return null;
+      }
+    },
+    [refresh],
+  );
+
+  const dismiss = useCallback((osmId: string) => {
+    setDownloads((d) => without(d, osmId));
+  }, []);
+
+  return { parks, listError, downloads, revisions, download, dismiss };
+}
+
+export type Parks = ReturnType<typeof useParks>;
