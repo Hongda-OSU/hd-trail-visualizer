@@ -1,23 +1,23 @@
 // Design tokens for the app chrome: colours, shadows and fixed sizes.
-// Light only, like the draft, whatever the system appearance. The map's
-// own colours live in the style configs under src/map/styles/.
+// Dark only, whatever the system appearance, so the cream map stands
+// out. The map's own colours live in src/map/styles/.
 import * as stylex from "@stylexjs/stylex";
 
 export const colors = stylex.defineVars({
-  accent: "#c2410c",
+  accent: "#f26a2e",
   accentSoft: "color-mix(in srgb, #c2410c 14%, transparent)",
   onAccent: "#ffffff",
-  /** The dark primary button, e.g. 新建出行. */
-  ink: "#1c1c1e",
-  onInk: "#ffffff",
-  window: "#f5f5f4",
-  bar: "#fbfbfa",
-  surface: "#ffffff",
-  surface2: "#ebebe8",
-  border: "#dcdcd8",
-  text: "#1c1c1e",
-  muted: "#5f5f64",
-  danger: "#d70015",
+  /** The high-contrast primary button, e.g. 新建出行. */
+  ink: "#f5f5f7",
+  onInk: "#1c1c1e",
+  window: "#1f1f22",
+  bar: "#2a2a2d",
+  surface: "#2c2c2f",
+  surface2: "#38383c",
+  border: "rgba(255, 255, 255, 0.1)",
+  text: "#f5f5f7",
+  muted: "#98989f",
+  danger: "#ff453a",
   hover: "rgba(127, 127, 127, 0.1)",
   paper: "#fbf7ee",
 });

@@ -1,7 +1,7 @@
 /* Document-level defaults StyleX does not cover; components style
    themselves with StyleX. */
 :root {
-  color-scheme: light;
+  color-scheme: dark;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
