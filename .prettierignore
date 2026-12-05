@@ -1,0 +1,4 @@
+# Formatted by rustfmt or generated.
+dist
+src-tauri
+pnpm-lock.yaml

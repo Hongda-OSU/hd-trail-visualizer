@@ -1,0 +1,40 @@
+# macOS
+.DS_Store
+
+# Editors
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Node / frontend
+node_modules/
+dist/
+dist-ssr/
+*.local
+*.log
+*.tsbuildinfo
+
+# FFmpeg sidecar binaries (large; fetched locally, not committed)
+/binaries/
+
+# OpenStreetMap park files are an ODbL derived database, and trips are
+# personal location data: neither is published
+parks/
+trips/
+*.osm.json
+
+# Exports
+*.png
+!src-tauri/icons/*.png
+*.svg
+!src/**/*.svg
+*.mp4
+*.gif
+
+# Claude Code local settings
+.claude/settings.local.json
