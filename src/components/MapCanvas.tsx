@@ -116,23 +116,24 @@ export function MapCanvas({ park }: { park: Park }) {
     return f?.geometry.type === "LineString" ? f.geometry.coordinates.map(base.proj.project) : null;
   }, [hover, park, base]);
 
-  /** The transform that shows box [x0, y0, x1, y1] whole, at most at zoom `maxK`. */
-  const frameBox = ([x0, y0, x1, y1]: number[], pad: number, maxK: number) => {
-    const { width, height } = svgRef.current!.getBoundingClientRect();
-    const k = Math.min((width - 2 * pad) / (x1 - x0), (height - 2 * pad) / (y1 - y0), maxK);
-    return zoomIdentity.translate(width / 2 - ((x0 + x1) / 2) * k, height / 2 - ((y0 + y1) / 2) * k).scale(k);
-  };
-  const whole = () => frameBox([0, 0, base.proj.width, base.proj.height], 0, Infinity);
-
   useEffect(() => {
     const svgEl = svgRef.current!;
     const svg = select(svgEl);
     const sizeLabels = keepLabelSize(viewRef.current!);
-    const all = whole();
-    const focus = focusBox(park, base.proj);
-    const start = focus ? frameBox(focus, FOCUS_PAD, 1) : all;
+    const { width: W, height: H } = base.proj;
+    const size = () => [svgEl.clientWidth, svgEl.clientHeight];
+    // The smallest zoom at which the map still fills the window.
+    const coverK = () => {
+      const [w, h] = size();
+      return Math.max(w / W, h / H);
+    };
     const behavior = zoom<SVGSVGElement, unknown>()
-      .scaleExtent([all.k * 0.8, MAX_ZOOM])
+      .extent(() => [[0, 0], size() as [number, number]])
+      .translateExtent([
+        [0, 0],
+        [W, H],
+      ])
+      .scaleExtent([coverK(), MAX_ZOOM])
       // Wheel events zoom only when pinching (ctrlKey); scrolling pans below.
       .filter((e: Event) => (e.type === "wheel" ? (e as WheelEvent).ctrlKey : !(e as MouseEvent).button))
       .on("zoom", (e: D3ZoomEvent<SVGSVGElement, unknown>) => {
@@ -146,7 +147,19 @@ export function MapCanvas({ park }: { park: Park }) {
       });
     zoomRef.current = behavior;
     svg.call(behavior).on("dblclick.zoom", null);
-    behavior.transform(svg, start);
+
+    // Open on the numbered trails, never smaller than the window.
+    const [w, h] = size();
+    const [x0, y0, x1, y1] = focusBox(park, base.proj) ?? [0, 0, W, H];
+    const k = Math.max(coverK(), Math.min((w - 2 * FOCUS_PAD) / (x1 - x0), (h - 2 * FOCUS_PAD) / (y1 - y0), 1));
+    behavior.transform(svg, zoomIdentity.translate(w / 2 - ((x0 + x1) / 2) * k, h / 2 - ((y0 + y1) / 2) * k).scale(k));
+    behavior.translateBy(svg, 0, 0); // keeps the start inside the map
+
+    const resized = new ResizeObserver(() => {
+      behavior.scaleExtent([coverK(), MAX_ZOOM]);
+      behavior.scaleBy(svg, 1); // re-applies both limits
+    });
+    resized.observe(svgEl);
     const pan = (e: WheelEvent) => {
       if (e.ctrlKey) return;
       e.preventDefault();
@@ -155,18 +168,18 @@ export function MapCanvas({ park }: { park: Park }) {
     };
     svgEl.addEventListener("wheel", pan, { passive: false });
     return () => {
+      resized.disconnect();
       svgEl.removeEventListener("wheel", pan);
       svg.on(".zoom", null);
     };
-    // The framing helpers read only refs and `base`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, park]);
 
   const zoomBy = (factor: number) => {
     if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.scaleBy, factor);
   };
+  /** Zooms out as far as the map still fills the window. */
   const reset = () => {
-    if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.transform, whole());
+    if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.scaleTo, 0);
   };
 
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -217,7 +230,7 @@ export function MapCanvas({ park }: { park: Park }) {
         <button aria-label="缩小" onClick={() => zoomBy(1 / 1.5)} {...stylex.props(styles.zoomButton)}>
           <Icon name="minus" />
         </button>
-        <button aria-label="显示整个公园" onClick={reset} {...stylex.props(styles.zoomButton)}>
+        <button aria-label="缩到最小" onClick={reset} {...stylex.props(styles.zoomButton)}>
           <Icon name="fit" />
         </button>
       </div>
