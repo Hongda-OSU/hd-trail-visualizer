@@ -129,7 +129,9 @@ export function Home({ parks, onOpenPark }: { parks: Parks; onOpenPark: (p: Park
         <div data-tauri-drag-region {...stylex.props(styles.titleBar)} />
         <section id="trips" {...stylex.props(styles.section)}>
           <h1 {...stylex.props(styles.h1)}>出行</h1>
-          <div {...stylex.props(styles.empty)}>还没有出行。先在下面下载一个公园。</div>
+          <div {...stylex.props(styles.empty)}>
+            {parks.parks.length === 0 ? "还没有出行。先在下面下载一个公园。" : "还没有出行。点下面的公园打开地图。"}
+          </div>
         </section>
 
         <section id="parks" {...stylex.props(styles.section)}>
