@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { select } from "d3-selection";
 import { zoom, zoomIdentity, zoomTransform, type D3ZoomEvent, type ZoomBehavior } from "d3-zoom";
-import { renderBaseMap, trailName } from "../map/basemap";
+import { focusBox, renderBaseMap, trailName } from "../map/basemap";
 import { TrailIndex } from "../map/hit";
 import { expandBBox } from "../map/projection";
 import { crayon } from "../map/styles";
@@ -15,6 +15,37 @@ import { colors, shadows } from "../tokens.stylex";
 const DOWNLOAD_MARGIN_M = 500;
 const HOVER_PX = 8;
 const MAX_ZOOM = 4;
+/** Room left around the numbered trails when the map opens, in screen px. */
+const FOCUS_PAD = 48;
+
+// Zoomed out below 1, lines keep their zoom-1 width on screen and labels
+// their zoom-1 size (see `keepLabelSize`), so the whole park stays
+// readable; from 1 up the map scales as drawn, which is what exports
+// show. Plain CSS because StyleX cannot reach into the generated SVG.
+const ZOOMED_OUT_CSS = ".zoomed-out path { vector-effect: non-scaling-stroke; }";
+
+/**
+ * Scales each label by 1/k about its own anchor. WebKit ignores
+ * `transform-box` on SVG text, so CSS would scale them about the map's
+ * corner instead.
+ */
+function keepLabelSize(view: SVGGElement) {
+  const labels = [...view.querySelectorAll<SVGTextElement>('[data-layer="labels"] text')].map((el) => ({
+    el,
+    x: el.getAttribute("x"),
+    y: el.getAttribute("y"),
+  }));
+  let last = 1;
+  return (k: number) => {
+    const s = Math.max(1, 1 / k);
+    if (s === last) return;
+    last = s;
+    for (const { el, x, y } of labels) {
+      if (s === 1) el.removeAttribute("transform");
+      else el.setAttribute("transform", `translate(${x} ${y}) scale(${s}) translate(${-x!} ${-y!})`);
+    }
+  };
+}
 
 const styles = stylex.create({
   root: {
@@ -24,7 +55,7 @@ const styles = stylex.create({
     flexBasis: "auto",
     minHeight: 0,
     overflow: "hidden",
-    backgroundColor: colors.paper,
+    backgroundColor: colors.window,
   },
   svg: { display: "block", width: "100%", height: "100%", cursor: "grab" },
   tip: {
@@ -85,31 +116,37 @@ export function MapCanvas({ park }: { park: Park }) {
     return f?.geometry.type === "LineString" ? f.geometry.coordinates.map(base.proj.project) : null;
   }, [hover, park, base]);
 
-  const fit = () => {
-    const svg = svgRef.current!;
-    const { width, height } = svg.getBoundingClientRect();
-    const fitK = Math.min(width / base.proj.width, height / base.proj.height);
-    const t = zoomIdentity
-      .translate((width - base.proj.width * fitK) / 2, (height - base.proj.height * fitK) / 2)
-      .scale(fitK);
-    return { fitK, t };
+  /** The transform that shows box [x0, y0, x1, y1] whole, at most at zoom `maxK`. */
+  const frameBox = ([x0, y0, x1, y1]: number[], pad: number, maxK: number) => {
+    const { width, height } = svgRef.current!.getBoundingClientRect();
+    const k = Math.min((width - 2 * pad) / (x1 - x0), (height - 2 * pad) / (y1 - y0), maxK);
+    return zoomIdentity.translate(width / 2 - ((x0 + x1) / 2) * k, height / 2 - ((y0 + y1) / 2) * k).scale(k);
   };
+  const whole = () => frameBox([0, 0, base.proj.width, base.proj.height], 0, Infinity);
 
   useEffect(() => {
     const svgEl = svgRef.current!;
     const svg = select(svgEl);
-    const { fitK, t } = fit();
+    const sizeLabels = keepLabelSize(viewRef.current!);
+    const all = whole();
+    const focus = focusBox(park, base.proj);
+    const start = focus ? frameBox(focus, FOCUS_PAD, 1) : all;
     const behavior = zoom<SVGSVGElement, unknown>()
-      .scaleExtent([fitK * 0.8, MAX_ZOOM])
+      .scaleExtent([all.k * 0.8, MAX_ZOOM])
       // Wheel events zoom only when pinching (ctrlKey); scrolling pans below.
       .filter((e: Event) => (e.type === "wheel" ? (e as WheelEvent).ctrlKey : !(e as MouseEvent).button))
       .on("zoom", (e: D3ZoomEvent<SVGSVGElement, unknown>) => {
-        viewRef.current?.setAttribute("transform", e.transform.toString());
+        const view = viewRef.current;
+        if (view) {
+          view.setAttribute("transform", e.transform.toString());
+          view.classList.toggle("zoomed-out", e.transform.k < 1);
+        }
+        sizeLabels(e.transform.k);
         setHover(null);
       });
     zoomRef.current = behavior;
     svg.call(behavior).on("dblclick.zoom", null);
-    behavior.transform(svg, t);
+    behavior.transform(svg, start);
     const pan = (e: WheelEvent) => {
       if (e.ctrlKey) return;
       e.preventDefault();
@@ -121,15 +158,15 @@ export function MapCanvas({ park }: { park: Park }) {
       svgEl.removeEventListener("wheel", pan);
       svg.on(".zoom", null);
     };
-    // `fit` reads only refs and `base`.
+    // The framing helpers read only refs and `base`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base]);
+  }, [base, park]);
 
   const zoomBy = (factor: number) => {
     if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.scaleBy, factor);
   };
   const reset = () => {
-    if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.transform, fit().t);
+    if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.transform, whole());
   };
 
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -151,6 +188,7 @@ export function MapCanvas({ park }: { park: Park }) {
         aria-label={`${park.name} 的手绘地图`}
         {...stylex.props(styles.svg)}
       >
+        <style>{ZOOMED_OUT_CSS}</style>
         <g ref={viewRef}>
           <g dangerouslySetInnerHTML={{ __html: base.svg }} />
           {hovered && (
