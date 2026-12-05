@@ -31,7 +31,7 @@ const styles = stylex.create({
   title: { display: "flex", flexDirection: "column", minWidth: 0, flexGrow: "1", flexShrink: "1", flexBasis: "auto" },
   name: { fontWeight: 600, fontSize: 15 },
   meta: { fontSize: 12, color: colors.muted },
-  status: { width: 280 },
+  status: { flexGrow: "0", flexShrink: "1", flexBasis: "380px", minWidth: 0 },
   center: {
     flexGrow: "1",
     flexShrink: "1",
@@ -91,7 +91,7 @@ export function ParkMap({ summary, parks, onBack }: { summary: ParkSummary; park
         </div>
         {dl && (
           <div {...stylex.props(styles.status)}>
-            <DownloadStatus download={dl} />
+            <DownloadStatus download={dl} oneLine />
           </div>
         )}
         <Button disabled={!!dl && !dl.error} onClick={() => parks.download(summary.osmId, summary.name)}>

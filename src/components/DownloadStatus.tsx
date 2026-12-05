@@ -5,6 +5,8 @@ import { useElapsed } from "../hooks/useElapsed";
 import { colors } from "../tokens.stylex";
 
 const styles = stylex.create({
+  // One line in a toolbar; the full text shows on hover.
+  oneLine: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   bar: {
     position: "relative",
     height: 3,
@@ -30,12 +32,22 @@ const styles = stylex.create({
 });
 
 /** "正在下载… 12 秒" with a moving bar, or the error once it failed. */
-export function DownloadStatus({ download }: { download: Download }) {
+export function DownloadStatus({ download, oneLine = false }: { download: Download; oneLine?: boolean }) {
   const seconds = useElapsed(download.error ? undefined : download.startedAt);
-  if (download.error) return <p {...stylex.props(ui.error)}>下载失败：{download.error}</p>;
+  if (download.error) {
+    const text = `下载失败：${download.error}`;
+    return (
+      <p title={text} {...stylex.props(ui.error, oneLine && styles.oneLine)}>
+        {text}
+      </p>
+    );
+  }
+  const text = `正在下载步道、湖和道路… ${seconds} 秒（通常半分钟左右）`;
   return (
     <div>
-      <p {...stylex.props(ui.note)}>正在下载步道、湖和道路… {seconds} 秒（通常半分钟左右）</p>
+      <p title={text} {...stylex.props(ui.note, oneLine && styles.oneLine)}>
+        {text}
+      </p>
       <div {...stylex.props(styles.bar)}>
         <div {...stylex.props(styles.sweep)} />
       </div>
