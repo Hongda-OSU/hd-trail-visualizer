@@ -4,7 +4,10 @@
 import * as stylex from "@stylexjs/stylex";
 
 export const colors = stylex.defineVars({
-  accent: "#f26a2e",
+  /** Fills under white text (5.2:1). */
+  accent: "#c2410c",
+  /** Orange text and outlines on the dark grounds. */
+  accentText: "#f26a2e",
   accentSoft: "color-mix(in srgb, #c2410c 14%, transparent)",
   onAccent: "#ffffff",
   /** The high-contrast primary button, e.g. 新建出行. */

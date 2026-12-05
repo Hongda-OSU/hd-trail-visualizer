@@ -103,7 +103,7 @@ const styles = stylex.create({
     backgroundColor: "transparent",
     cursor: "pointer",
   },
-  parkName: { fontWeight: 600, color: { default: colors.text, ":hover": colors.accent } },
+  parkName: { fontWeight: 600, color: { default: colors.text, ":hover": colors.accentText } },
   status: { flexBasis: "100%" },
 });
 

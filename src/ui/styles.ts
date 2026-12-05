@@ -26,7 +26,7 @@ export const ui = stylex.create({
     backgroundColor: colors.surface,
     outline: {
       default: "none",
-      ":focus": `2px solid ${colors.accent}`,
+      ":focus": `2px solid ${colors.accentText}`,
     },
   },
   card: {
