@@ -713,15 +713,17 @@ mod tests {
     }
     /// Checks a real Overpass answer saved outside the repo:
     /// `HDTV_OVERPASS_JSON=/path/to/answer.json cargo test -- --ignored`.
+    /// With `HDTV_PARK_OUT` set it also writes the park file there.
     #[test]
     #[ignore = "needs a downloaded Overpass answer"]
     fn simplifies_a_real_park() {
         let path = std::env::var("HDTV_OVERPASS_JSON").expect("set HDTV_OVERPASS_JSON");
         let raw: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let bbox = [-86.2824421, 39.0919251, -86.1691433, 39.2004758];
         let p = simplify(
             "way/280173685",
             "Brown County State Park",
-            [0.0; 4],
+            bbox,
             &raw,
             "t".into(),
         );
@@ -740,6 +742,9 @@ mod tests {
             count("Point"),
             serde_json::to_vec(&p).unwrap().len()
         );
+        if let Ok(out) = std::env::var("HDTV_PARK_OUT") {
+            fs::write(out, serde_json::to_vec(&p).unwrap()).unwrap();
+        }
         let mut refs: Vec<_> = p
             .routes
             .iter()

@@ -13,16 +13,24 @@
     "check": "tsc && eslint . && prettier --check . && vitest run --passWithNoTests && cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings"
   },
   "dependencies": {
+    "@fontsource/caveat": "^5.3.0",
+    "@fontsource/zcool-kuaile": "^5.3.0",
     "@stylexjs/stylex": "^0.19.2",
     "@tauri-apps/api": "^2",
+    "d3-selection": "^3.0.1",
+    "d3-zoom": "^3.0.1",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "roughjs": "^4.6.6"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@stylexjs/eslint-plugin": "^0.19.2",
     "@stylexjs/unplugin": "^0.19.2",
     "@tauri-apps/cli": "^2",
+    "@types/d3-selection": "^3.0.13",
+    "@types/d3-zoom": "^3.0.9",
+    "@types/node": "^26.6.11",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^6.0.2",

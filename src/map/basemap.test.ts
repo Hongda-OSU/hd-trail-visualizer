@@ -1,0 +1,131 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { renderBaseMap, trailName } from "./basemap";
+import { TrailIndex } from "./hit";
+import { expandBBox, makeProjection } from "./projection";
+import { crayon } from "./styles";
+import type { BBox, Park } from "./types";
+
+const park: Park = {
+  id: "way-1",
+  name: "Test Park",
+  osmId: "way/1",
+  bbox: [-86.26, 39.15, -86.2, 39.18],
+  osmBase: "2026-12-03T00:00:00Z",
+  fetchedAt: "2026-12-04T00:00:00Z",
+  routes: [
+    { ref: "8", name: "HHC Trail", wayIds: ["way/10"] },
+    { ref: null, name: "Discovery Trail", wayIds: ["way/11"] },
+  ],
+  features: [
+    {
+      type: "Feature",
+      id: "way/10",
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [-86.25, 39.17],
+          [-86.24, 39.165],
+          [-86.23, 39.16],
+        ],
+      },
+      properties: { highway: "path", nodeIds: [1, 2, 3] },
+    },
+    {
+      type: "Feature",
+      id: "way/11",
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [-86.22, 39.17],
+          [-86.21, 39.16],
+        ],
+      },
+      properties: { highway: "footway", name: "Discovery", nodeIds: [4, 5] },
+    },
+    {
+      type: "Feature",
+      id: "way/12",
+      geometry: {
+        type: "Polygon",
+        coordinates: [
+          [
+            [-86.245, 39.155],
+            [-86.235, 39.155],
+            [-86.24, 39.158],
+            [-86.245, 39.155],
+          ],
+        ],
+      },
+      properties: { natural: "water", name: "Ogle Lake" },
+    },
+    {
+      type: "Feature",
+      id: "way/13",
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [-86.25, 39.152],
+          [-86.21, 39.152],
+        ],
+      },
+      properties: { waterway: "stream" },
+    },
+  ],
+};
+
+const frame: BBox = expandBBox(park.bbox, 500);
+
+describe("renderBaseMap", () => {
+  it("gives the same markup for the same input", () => {
+    const a = renderBaseMap(park, frame, crayon).svg;
+    const b = renderBaseMap(park, frame, crayon).svg;
+    expect(a).toBe(b);
+    expect(a.length).toBeGreaterThan(1000);
+  });
+
+  it("draws every layer and names the trails", () => {
+    const { svg } = renderBaseMap(park, frame, crayon);
+    for (const layer of ["water", "rivers", "roads", "trails", "labels"]) {
+      expect(svg).toContain(`data-layer="${layer}"`);
+    }
+    expect(svg).toContain(">Trail 8</text>");
+    expect(svg).toContain(">Discovery Trail</text>");
+    expect(svg).toContain(`stroke="${crayon.river.stroke}"`);
+    expect(svg).toContain(`stroke="${crayon.water.fill}"`);
+  });
+
+  it("writes numbers with at most two decimals", () => {
+    const { svg } = renderBaseMap(park, frame, crayon);
+    expect(svg).not.toMatch(/\d\.\d{3}/);
+  });
+});
+
+describe("trail names and hit testing", () => {
+  it("names a trail by its route, else by its own name", () => {
+    expect(trailName(park, "way/10")).toBe("Trail 8");
+    expect(trailName(park, "way/11")).toBe("Discovery Trail");
+    expect(trailName(park, "way/99")).toBeNull();
+  });
+
+  it("finds the nearest trail within reach", () => {
+    const proj = makeProjection(frame);
+    const index = new TrailIndex(park, proj);
+    const [x, y] = proj.project([-86.24, 39.165]);
+    expect(index.nearest([x + 3, y + 3], 10)).toBe("way/10");
+    expect(index.nearest([x + 300, y + 300], 10)).toBeNull();
+  });
+});
+
+// HDTV_PARK_JSON=/path/to/way-280173685.json pnpm test
+const real = process.env.HDTV_PARK_JSON;
+describe.skipIf(!real)("a real park", () => {
+  it("renders quickly enough to open", () => {
+    const p: Park = JSON.parse(readFileSync(real!, "utf8"));
+    const t0 = performance.now();
+    const { svg, proj } = renderBaseMap(p, expandBBox(p.bbox, 500), crayon);
+    const ms = performance.now() - t0;
+    console.log(`${p.name}: ${proj.width}×${proj.height}px, ${(svg.length / 1e6).toFixed(1)} MB, ${ms.toFixed(0)} ms`);
+    expect(ms).toBeLessThan(5000);
+  });
+});
