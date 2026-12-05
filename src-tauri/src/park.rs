@@ -11,7 +11,13 @@ use serde_json::{Map, Value, json};
 
 use crate::store;
 
-const OVERPASS_URL: &str = "https://overpass-api.de/api/interpreter";
+/// The main Overpass instance first, then public mirrors. The main one
+/// is often busy (429/504) or down (502) for minutes at a time.
+const OVERPASS_URLS: &[&str] = &[
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+];
 /// Searching by name worldwide takes Overpass over a minute (often a
 /// timeout), so search goes to Nominatim; downloads stay on Overpass.
 const NOMINATIM_URL: &str = "https://nominatim.openstreetmap.org/search";
@@ -146,10 +152,16 @@ fn http_error(e: reqwest::Error) -> String {
     }
 }
 
+const BUSY: &str = "OpenStreetMap 服务器繁忙，请稍后再试";
+
+fn is_busy(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 429 | 502 | 503 | 504)
+}
+
 async fn check(res: reqwest::Response) -> Result<String, String> {
     let status = res.status();
-    if matches!(status.as_u16(), 429 | 502 | 503 | 504) {
-        return Err("OpenStreetMap 服务器繁忙，请稍后再试".into());
+    if is_busy(status) {
+        return Err(BUSY.into());
     }
     if !status.is_success() {
         return Err(format!("服务器返回 {status}"));
@@ -225,14 +237,28 @@ fn parse_search(body: &Value) -> Vec<Candidate> {
     out
 }
 
+/// Asks each Overpass instance in turn until one answers; a busy or
+/// unreachable one passes the query on to the next.
 async fn overpass(client: &reqwest::Client, query: &str) -> Result<Value, String> {
-    let res = client
-        .post(OVERPASS_URL)
-        .form(&[("data", query)])
-        .send()
-        .await
-        .map_err(http_error)?;
-    serde_json::from_str(&check(res).await?).map_err(|e| format!("下载的数据不完整：{e}"))
+    let mut last = String::from(BUSY);
+    for url in OVERPASS_URLS {
+        let res = match client.post(*url).form(&[("data", query)]).send().await {
+            Ok(res) if is_busy(res.status()) => continue,
+            Ok(res) => res,
+            Err(e) => {
+                last = http_error(e);
+                continue;
+            }
+        };
+        let body = check(res).await?;
+        // A broken instance still answers 200, with an HTML page saying
+        // "runtime error" instead of JSON.
+        if !body.trim_start().starts_with('{') {
+            continue;
+        }
+        return serde_json::from_str(&body).map_err(|e| format!("下载的数据不完整：{e}"));
+    }
+    Err(last)
 }
 
 /// Downloads a park (new or again) and replaces its cached file only
