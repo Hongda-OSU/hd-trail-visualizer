@@ -9,6 +9,9 @@ export const colors = stylex.defineVars({
   accent: { default: "#c2410c", [DARK]: "#f26a2e" },
   accentSoft: "color-mix(in srgb, #c2410c 14%, transparent)",
   onAccent: "#ffffff",
+  /** The dark primary button, e.g. 新建出行. */
+  ink: { default: "#1c1c1e", [DARK]: "#f5f5f7" },
+  onInk: { default: "#ffffff", [DARK]: "#1c1c1e" },
   window: { default: "#f5f5f4", [DARK]: "#1f1f22" },
   bar: { default: "#fbfbfa", [DARK]: "#2a2a2d" },
   surface: { default: "#ffffff", [DARK]: "#2c2c2f" },
@@ -30,5 +33,5 @@ export const layout = stylex.defineVars({
   toolbarHeight: "52px",
   /** Space the macOS traffic lights take at the toolbar's left. */
   trafficLights: "78px",
-  sidebarWidth: "360px",
+  navWidth: "232px",
 });

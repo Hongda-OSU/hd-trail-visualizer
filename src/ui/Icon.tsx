@@ -1,0 +1,32 @@
+// Stroke icons, 16 px by default, drawn in the current text colour.
+const PATHS = {
+  back: "M15 6l-6 6 6 6",
+  plus: "M12 5v14M5 12h14",
+  minus: "M5 12h14",
+  trips: "M4 18c3-1 4-8 8-8s4 6 8 4",
+  parks: "M12 3l7 12H5z M12 15v6",
+  search: "M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14z M16 16l4 4",
+  download: "M12 4v11 M7 10l5 5 5-5 M5 20h14",
+  refresh: "M20 11a8 8 0 1 0-2.3 5.7 M20 4v7h-7",
+  fit: "M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5",
+};
+
+export type IconName = keyof typeof PATHS;
+
+export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={PATHS[name]} />
+    </svg>
+  );
+}
