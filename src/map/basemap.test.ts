@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { focusBox, renderBaseMap, trailName } from "./basemap";
+import { renderBaseMap, trailName } from "./basemap";
 import { TrailIndex } from "./hit";
 import { expandBBox, makeProjection } from "./projection";
 import { crayon } from "./styles";
@@ -114,22 +114,6 @@ describe("trail names and hit testing", () => {
     const [x, y] = proj.project([-86.24, 39.165]);
     expect(index.nearest([x + 3, y + 3], 10)).toBe("way/10");
     expect(index.nearest([x + 300, y + 300], 10)).toBeNull();
-  });
-});
-
-describe("focusBox", () => {
-  it("frames the numbered trails", () => {
-    const proj = makeProjection(frame);
-    const [x0, y0, x1, y1] = focusBox(park, proj)!;
-    const [ax, ay] = proj.project([-86.25, 39.17]);
-    const [bx, by] = proj.project([-86.21, 39.16]);
-    expect([x0, y0, x1, y1]).toEqual([ax, ay, bx, by]);
-  });
-
-  it("falls back to every trail, and to nothing without trails", () => {
-    const proj = makeProjection(frame);
-    expect(focusBox({ ...park, routes: [] }, proj)).not.toBeNull();
-    expect(focusBox({ ...park, features: [] }, proj)).toBeNull();
   });
 });
 

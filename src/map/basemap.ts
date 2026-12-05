@@ -42,24 +42,6 @@ export function isTrail(f: Feature): boolean {
   return f.geometry.type === "LineString" && TRAIL_HIGHWAYS.includes(f.properties.highway ?? "");
 }
 
-/**
- * The box, in map pixels, around the park's numbered trails (every
- * trail if it has no routes): where a view of the park should start.
- */
-export function focusBox(park: Park, proj: Projection): [number, number, number, number] | null {
-  const onRoute = new Set(park.routes.flatMap((r) => r.wayIds));
-  const pick = (f: Feature) => isTrail(f) && (onRoute.size === 0 || onRoute.has(f.id));
-  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const f of park.features) {
-    if (!pick(f) || f.geometry.type !== "LineString") continue;
-    for (const c of f.geometry.coordinates) {
-      const [x, y] = proj.project(c);
-      [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
-    }
-  }
-  return x0 <= x1 ? [x0, y0, x1, y1] : null;
-}
-
 function within(coords: LngLat[], [w, s, e, n]: BBox): boolean {
   let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const [x, y] of coords) {
