@@ -38,7 +38,8 @@ export const crayon: MapStyle = {
   panelLine: "#b9ad97",
   ink: "#4a4237",
   muted: "#81786a",
-  latin: "Caveat",
+  // M0 used Caveat; Patrick Hand stays readable at small sizes.
+  latin: "Patrick Hand",
   zh: "ZCOOL KuaiLe",
   latinBold: 700,
   zhScale: 1,

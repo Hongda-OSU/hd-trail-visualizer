@@ -1,5 +1,19 @@
 /* Document-level defaults StyleX does not cover; components style
    themselves with StyleX. */
+
+/* Map label fonts ship with the app, so labels look the same on every
+   Mac. Both are under the SIL Open Font License (src/assets/fonts). */
+@font-face {
+  font-family: "Patrick Hand";
+  src: url("./assets/fonts/PatrickHand-Regular.ttf") format("truetype");
+  font-display: block;
+}
+
+@font-face {
+  font-family: "ZCOOL KuaiLe";
+  src: url("./assets/fonts/ZCOOLKuaiLe-Regular.ttf") format("truetype");
+  font-display: block;
+}
 :root {
   color-scheme: dark;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
