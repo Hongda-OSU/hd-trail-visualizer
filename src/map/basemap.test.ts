@@ -98,6 +98,14 @@ const detailed: Park = {
       { highway: "footway" },
     ),
     line(
+      "way/23",
+      [
+        [-86.255, 39.162],
+        [-86.235, 39.162],
+      ],
+      { highway: "path", name: "Ridge Path" },
+    ),
+    line(
       "way/21",
       [
         [-86.255, 39.175],
@@ -159,6 +167,16 @@ describe("renderBaseMap", () => {
     expect(paths(0.25, "rivers")).toBe(paths(1, "rivers"));
     expect(paths(1, "roads")).toBe(0);
     expect(paths(2, "roads")).toBe(1);
+  });
+
+  it("names routes and lakes, and other trails only in a park without routes", () => {
+    const at = (zoom: number, p = detailed) => renderBaseMap(p, frame, crayon, { zoom }).svg;
+    for (const zoom of [0.25, 1, 4]) {
+      expect(at(zoom)).toContain(">Trail 8</text>");
+      expect(at(zoom)).toContain(">Ogle Lake</text>");
+      expect(at(zoom)).not.toContain(">Ridge Path</text>");
+      expect(at(zoom, { ...detailed, routes: [] })).toContain(">Ridge Path</text>");
+    }
   });
 
   it("draws at other zooms with lines and text the same size in pixels", () => {

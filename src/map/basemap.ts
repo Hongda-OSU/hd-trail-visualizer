@@ -5,7 +5,8 @@
 import { inSmallNetwork, length, pointAt, simplify, type XY } from "./geometry";
 import { PX_PER_M, makeProjection, type Projection } from "./projection";
 import type { MapStyle } from "./styles";
-import { Pen, attrs, halo } from "./svg";
+import { placeLabels, type Label, type Spot } from "./labels";
+import { ASCENT, DESCENT, Pen, attrs, textWidth } from "./svg";
 import { TRAIL_HIGHWAYS, type BBox, type Feature, type LngLat, type Park, type Route } from "./types";
 
 // What a zoom draws. Zoom 1 draws what M0 drew; zoomed out, things too
@@ -26,7 +27,15 @@ const MIN_WATER_PX = 5;
 const MIN_NETWORK_PX = 40;
 /** Zoomed out, nodes this close to the line through their neighbours only add bulk. */
 const SIMPLIFY_PX = 1;
+/** Where along a line its name may go, best first. */
 const LABEL_TRIES = [0.5, 0.3, 0.7, 0.15, 0.85];
+/** How far a line's name sits from the line. */
+const LABEL_OFFSET = 8;
+/** Zoomed out, lakes smaller than this across go unnamed. */
+const MIN_NAMED_LAKE_PX = 12;
+const ROUTE_SIZE = 21;
+const LAKE_SIZE = 20;
+const TRAIL_SIZE = 17;
 
 type Line = Feature & { geometry: { type: "LineString"; coordinates: LngLat[] } };
 
@@ -92,6 +101,46 @@ function smallerThan(pts: XY[], px: number): boolean {
   return maxX - minX < px && maxY - minY < px;
 }
 
+function total(pieces: XY[][]): number {
+  return pieces.reduce((sum, p) => sum + length(p), 0);
+}
+
+/** The area of a ring's bounding box. */
+function area(ring: XY[]): number {
+  const [minX, minY, maxX, maxY] = bounds(ring);
+  return (maxX - minX) * (maxY - minY);
+}
+
+/** Beside a line's two longest pieces, above then below, right then left. */
+function lineSpots(pieces: XY[][], size: number): Spot[] {
+  const longest = [...pieces].sort((a, b) => length(b) - length(a)).slice(0, 2);
+  const [up, down] = [-LABEL_OFFSET, LABEL_OFFSET + ASCENT * size];
+  return longest.flatMap((pts) =>
+    LABEL_TRIES.flatMap((frac) => {
+      const [x, y] = pointAt(pts, frac);
+      return [
+        { x: x + LABEL_OFFSET, y: y + up },
+        { x: x - LABEL_OFFSET, y: y + up, anchor: "end" as const },
+        { x: x + LABEL_OFFSET, y: y + down },
+        { x: x - LABEL_OFFSET, y: y + down, anchor: "end" as const },
+      ];
+    }),
+  );
+}
+
+/** On a lake if the name fits across it, else just below or above. */
+function lakeSpots(style: MapStyle, name: string, ring: XY[]): Spot[] {
+  const [minX, minY, maxX, maxY] = bounds(ring);
+  const [x, y] = [(minX + maxX) / 2, (minY + maxY) / 2];
+  const anchor = "middle" as const;
+  const around = [
+    { x, y: maxY + LABEL_OFFSET / 2 + ASCENT * LAKE_SIZE, anchor },
+    { x, y: minY - LABEL_OFFSET / 2 - DESCENT * LAKE_SIZE, anchor },
+  ];
+  const fits = maxX - minX >= textWidth(style, name) * LAKE_SIZE;
+  return fits ? [{ x, y: y + ((ASCENT - DESCENT) / 2) * LAKE_SIZE, anchor }, ...around] : around;
+}
+
 export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options: BaseMapOptions = {}): BaseMap {
   const pen = options.pen ?? new Pen();
   const zoom = options.zoom ?? 1;
@@ -128,12 +177,15 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
   const lines = (pred: (f: Feature) => boolean) => visibleLines.filter((f) => !small.has(f.id) && pred(f));
 
   const water: string[] = [];
+  const lakes: { name: string; ring: XY[] }[] = [];
   for (const f of visible) {
     if (f.geometry.type !== "Polygon" || f.properties.natural !== "water") continue;
     const [outer, ...holes] = f.geometry.coordinates;
     if (zoom < 1 && smallerThan(outer.map(project), MIN_WATER_PX)) continue;
+    const ring = path(outer);
+    if (f.properties.name) lakes.push({ name: f.properties.name, ring });
     water.push(
-      pen.polygon(path(outer), {
+      pen.polygon(ring, {
         fill: style.water.fill,
         fillStyle: style.water.fillStyle,
         hachureGap: style.water.gap,
@@ -174,7 +226,8 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     }),
   );
 
-  const trails = lines(isTrail).map((f) => {
+  const trailLines = lines(isTrail);
+  const trails = trailLines.map((f) => {
     const hiking = onRoute.has(f.id);
     return pen.linearPath(path(f.geometry.coordinates), {
       stroke: hiking ? style.trail.hiking : style.trail.stroke,
@@ -183,28 +236,46 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     });
   });
 
-  // Each trail's name once, on its longest piece, away from other labels.
+  // Names, most important first, each once: the park's routes, then
+  // lakes, within each the biggest first. Other trails are named only
+  // where the park has no routes, as their names are all it has. Zoomed
+  // out, small lakes go unnamed.
   const byId = new Map(visible.map((f) => [f.id, f]));
-  const busy: XY[] = [...(options.avoid ?? [])];
-  const labels: string[] = [];
-  for (const r of park.routes) {
-    const label = routeLabel(r);
-    const pieces = r.wayIds
-      .map((id) => byId.get(id)?.geometry)
-      .filter((g) => g?.type === "LineString")
-      .map((g) => path(g!.coordinates as LngLat[]));
-    if (!label || !pieces.length) continue;
-    const longest = pieces.reduce((a, b) => (length(b) > length(a) ? b : a));
-    for (const frac of LABEL_TRIES) {
-      const [px, py] = pointAt(longest, frac);
-      const [lx, ly] = [px + 8, py - 8];
-      if (lx < 10 || lx > W - 80 || ly < 24 || ly > H - 60) continue;
-      if (busy.some(([bx, by]) => Math.hypot(bx - lx - 30, by - ly + 6) < 75)) continue;
-      labels.push(halo(style, lx, ly, label, { size: 21, fill: style.muted }));
-      busy.push([lx + 30, ly - 6]);
-      break;
-    }
+  const named = new Set<string>();
+  const routeNames = park.routes
+    .map((r) => ({
+      text: routeLabel(r),
+      pieces: r.wayIds
+        .map((id) => byId.get(id)?.geometry)
+        .filter((g) => g?.type === "LineString")
+        .map((g) => path(g!.coordinates as LngLat[])),
+    }))
+    .filter((r): r is { text: string; pieces: XY[][] } => !!r.text && r.pieces.length > 0)
+    .sort((a, b) => total(b.pieces) - total(a.pieces));
+  const trailNames = new Map<string, XY[][]>();
+  for (const f of trailLines) {
+    const name = f.properties.name;
+    if (!name || onRoute.has(f.id)) continue;
+    trailNames.set(name, [...(trailNames.get(name) ?? []), path(f.geometry.coordinates)]);
   }
+  const labels: Label[] = [];
+  const add = (text: string, size: number, fill: string, spots: Spot[]) => {
+    if (named.has(text)) return;
+    named.add(text);
+    labels.push({ text, size, fill, spots });
+  };
+  for (const r of routeNames) add(r.text, ROUTE_SIZE, style.muted, lineSpots(r.pieces, ROUTE_SIZE));
+  for (const lake of lakes.sort((a, b) => area(b.ring) - area(a.ring))) {
+    if (zoom < 1 && smallerThan(lake.ring, MIN_NAMED_LAKE_PX)) continue;
+    add(lake.name, LAKE_SIZE, style.water.label, lakeSpots(style, lake.name, lake.ring));
+  }
+  const trailsByLength = routeNames.length ? [] : [...trailNames].sort((a, b) => total(b[1]) - total(a[1]));
+  for (const [name, pieces] of trailsByLength) {
+    // Only where the trail is at least as long on screen as its name.
+    const room = Math.max(...pieces.map(length));
+    if (room >= textWidth(style, name) * TRAIL_SIZE) add(name, TRAIL_SIZE, style.muted, lineSpots(pieces, TRAIL_SIZE));
+  }
+  const placed = placeLabels(style, labels, W, H, options.avoid);
 
   const svg =
     `<g class="basemap">` +
@@ -215,7 +286,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     `<g data-layer="rivers">${rivers.join("")}</g>` +
     `<g data-layer="roads">${roads.join("")}</g>` +
     `<g data-layer="trails">${trails.join("")}</g>` +
-    `<g data-layer="labels">${labels.join("")}</g>` +
+    `<g data-layer="labels">${placed.join("")}</g>` +
     `</g></g>`;
   return { svg, proj };
 }

@@ -3,6 +3,7 @@
 
 import rough from "roughjs";
 import type { Options } from "roughjs/bin/core";
+import { ASCII_WIDTHS, HAN_WIDTH, OTHER_WIDTH } from "./fontMetrics";
 import type { MapStyle } from "./styles";
 
 type Drawable = ReturnType<ReturnType<typeof rough.generator>["linearPath"]>;
@@ -88,15 +89,51 @@ export function fontFamily(style: MapStyle, s: string): string {
   return zhFirst ? `'${style.zh}', '${style.latin}'` : `'${style.latin}', '${style.zh}'`;
 }
 
+export type Anchor = "start" | "middle" | "end";
+/** `[left, top, right, bottom]` in map pixels. */
+export type Box = [number, number, number, number];
+
+/** Half the width of a halo's outline. */
+const HALO = 3;
+/** How far glyphs reach above and below the baseline, in ems. */
+export const ASCENT = 0.8;
+export const DESCENT = 0.25;
+
+function fontSize(style: MapStyle, s: string, size: number): number {
+  return size * (HAN.test(s) ? style.zhScale : 1);
+}
+
+/** The width of `s` in ems, set as a `halo` sets it. */
+export function textWidth(style: MapStyle, s: string): number {
+  const zhFirst = HAN.test(s) && style.mixedZhFirst;
+  const ascii = ASCII_WIDTHS[zhFirst ? style.zh : style.latin];
+  let w = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    if (HAN.test(ch)) w += HAN_WIDTH;
+    else if (ascii && c >= 32 && c <= 126) w += ascii[c - 32];
+    else w += OTHER_WIDTH;
+  }
+  return w / 1000;
+}
+
+/** What a `halo` label covers, outline included. */
+export function haloBox(style: MapStyle, x: number, y: number, s: string, a: { size: number; anchor?: Anchor }): Box {
+  const size = fontSize(style, s, a.size);
+  const w = textWidth(style, s) * size;
+  const left = a.anchor === "middle" ? x - w / 2 : a.anchor === "end" ? x - w : x;
+  return [left - HALO, y - ASCENT * size - HALO, left + w + HALO, y + DESCENT * size + HALO];
+}
+
 /** Text with a paper-coloured outline underneath, so it reads over lines. */
 export function halo(
   style: MapStyle,
   x: number,
   y: number,
   s: string,
-  a: { size: number; fill?: string; weight?: number; anchor?: "start" | "middle" | "end" },
+  a: { size: number; fill?: string; weight?: number; anchor?: Anchor },
 ): string {
-  const size = a.size * (HAN.test(s) ? style.zhScale : 1);
+  const size = fontSize(style, s, a.size);
   const base = {
     x,
     y,
@@ -110,7 +147,7 @@ export function halo(
     ...base,
     fill: style.paper,
     stroke: style.paper,
-    "stroke-width": 6,
+    "stroke-width": HALO * 2,
     "stroke-linejoin": "round",
   });
   return `<text${under}>${t}</text><text${attrs({ ...base, fill: a.fill ?? style.ink })}>${t}</text>`;
