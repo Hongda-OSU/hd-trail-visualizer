@@ -1,6 +1,6 @@
 // The hand-drawn map with zoom and pan. Trackpad: pinch zooms, two
 // fingers pan. Mouse: drag pans.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { select } from "d3-selection";
 import { zoom, zoomIdentity, zoomTransform, type D3ZoomEvent, type ZoomBehavior } from "d3-zoom";
@@ -124,7 +124,9 @@ export function MapCanvas({ park }: { park: Park }) {
     return { fitK, t };
   };
 
-  useEffect(() => {
+  // Fits before the first paint; with useEffect the map showed for one
+  // frame unscaled in the top-left corner, then jumped.
+  useLayoutEffect(() => {
     const svgEl = svgRef.current!;
     const svg = select(svgEl);
     const sizeLabels = keepLabelSize(viewRef.current!);
