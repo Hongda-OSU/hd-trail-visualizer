@@ -73,6 +73,16 @@ fn load_park(id: String, graph: State<OpenGraph>) -> Result<Park, String> {
     Ok(park)
 }
 
+/// The trail network of park `park_id`, built now if it is not open.
+fn graph_of(graph: &OpenGraph, park_id: String) -> Result<Arc<Graph>, String> {
+    if let Some(g) = graph.get(&park_id) {
+        return Ok(g);
+    }
+    let g = Arc::new(Graph::new(&park::load(&park_id)?));
+    graph.set(Some((park_id, g.clone())));
+    Ok(g)
+}
+
 /// Joins a step's points along the trails of park `park_id`; points
 /// farther than `snap_meters` from any trail stay where they are.
 #[tauri::command]
@@ -82,15 +92,19 @@ fn route(
     snap_meters: f64,
     graph: State<OpenGraph>,
 ) -> Result<Routed, String> {
-    let g = match graph.get(&park_id) {
-        Some(g) => g,
-        None => {
-            let g = Arc::new(Graph::new(&park::load(&park_id)?));
-            graph.set(Some((park_id, g.clone())));
-            g
-        }
-    };
-    Ok(g.route(&points, snap_meters))
+    Ok(graph_of(&graph, park_id)?.route(&points, snap_meters))
+}
+
+/// Snaps a traced line onto the trails of park `park_id`; parts farther
+/// than `snap_meters` from any trail stay as traced.
+#[tauri::command]
+fn match_stroke(
+    park_id: String,
+    stroke: Vec<Coord>,
+    snap_meters: f64,
+    graph: State<OpenGraph>,
+) -> Result<Routed, String> {
+    Ok(graph_of(&graph, park_id)?.match_stroke(&stroke, snap_meters))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -119,7 +133,8 @@ pub fn run() {
             download_park,
             list_parks,
             load_park,
-            route
+            route,
+            match_stroke
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
