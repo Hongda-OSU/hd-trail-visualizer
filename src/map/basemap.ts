@@ -2,16 +2,17 @@
 // names, drawn with rough.js in the order and with the parameters of
 // the M0 prototype.
 
-import { makeProjection, type Projection } from "./projection";
+import { simplify, type XY } from "./geometry";
+import { PX_PER_M, makeProjection, type Projection } from "./projection";
 import type { MapStyle } from "./styles";
 import { Pen, attrs, halo } from "./svg";
 import { TRAIL_HIGHWAYS, type BBox, type Feature, type LngLat, type Park, type Route } from "./types";
 
-type XY = [number, number];
-
 const DRAWN_ROADS = ["tertiary", "secondary", "unclassified"];
 const DRAWN_WATERWAYS = ["river", "stream", "canal"];
 const LABEL_TRIES = [0.5, 0.3, 0.7, 0.15, 0.85];
+/** Zoomed out, nodes this close to the line through their neighbours only add bulk. */
+const SIMPLIFY_PX = 1;
 
 export interface BaseMap {
   /** A `<g>` holding the whole map, clipped to the frame. */
@@ -20,9 +21,16 @@ export interface BaseMap {
 }
 
 export interface BaseMapOptions {
-  /** Points labels should keep away from: step numbers and pins. */
+  /** Points labels should keep away from, in this map's pixels: step numbers and pins. */
   avoid?: XY[];
   pen?: Pen;
+  /**
+   * Scale relative to `PX_PER_M`; 2 draws the park twice as wide. Line
+   * widths, wobble and text keep their size in pixels, so the app can
+   * redraw at the zoom on screen and they keep their size there too.
+   * Default 1, the scale exports use.
+   */
+  zoom?: number;
 }
 
 export function routeLabel(r: Route): string | null {
@@ -76,8 +84,13 @@ export function pointAt(pts: XY[], frac: number): XY {
 
 export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options: BaseMapOptions = {}): BaseMap {
   const pen = options.pen ?? new Pen();
-  const proj = makeProjection(frame);
+  const zoom = options.zoom ?? 1;
+  const proj = makeProjection(frame, PX_PER_M * zoom);
   const { project, width: W, height: H } = proj;
+  const path = (coords: LngLat[]): XY[] => {
+    const pts = coords.map(project);
+    return zoom < 1 ? simplify(pts, SIMPLIFY_PX) : pts;
+  };
   const R = style.roughness;
   const visible = park.features.filter((f) => {
     const g = f.geometry;
@@ -94,7 +107,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     if (f.geometry.type !== "Polygon" || f.properties.natural !== "water") continue;
     const [outer, ...holes] = f.geometry.coordinates;
     water.push(
-      pen.polygon(outer.map(project), {
+      pen.polygon(path(outer), {
         fill: style.water.fill,
         fillStyle: style.water.fillStyle,
         hachureGap: style.water.gap,
@@ -106,7 +119,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     );
     for (const hole of holes) {
       water.push(
-        pen.polygon(hole.map(project), {
+        pen.polygon(path(hole), {
           fill: style.paper,
           fillStyle: "solid",
           stroke: style.water.stroke,
@@ -118,7 +131,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
   }
 
   const rivers = lines((f) => DRAWN_WATERWAYS.includes(f.properties.waterway ?? "")).map((f) =>
-    pen.linearPath(f.geometry.coordinates.map(project), {
+    pen.linearPath(path(f.geometry.coordinates), {
       stroke: style.river.stroke,
       strokeWidth: f.properties.waterway === "river" ? style.river.riverWidth : style.river.streamWidth,
       roughness: 0.6 * R,
@@ -129,7 +142,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     const h = f.properties.highway ?? "";
     return DRAWN_ROADS.includes(h) || (h === "service" && !!f.properties.name);
   }).map((f) =>
-    pen.linearPath(f.geometry.coordinates.map(project), {
+    pen.linearPath(path(f.geometry.coordinates), {
       stroke: style.road.stroke,
       strokeWidth: style.road.width,
       roughness: 0.6 * R,
@@ -139,7 +152,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
   const onRoute = new Set(park.routes.flatMap((r) => r.wayIds));
   const trails = lines(isTrail).map((f) => {
     const hiking = onRoute.has(f.id);
-    return pen.linearPath(f.geometry.coordinates.map(project), {
+    return pen.linearPath(path(f.geometry.coordinates), {
       stroke: hiking ? style.trail.hiking : style.trail.stroke,
       strokeWidth: hiking ? 1.8 : 1.1,
       roughness: 0.7 * R,
@@ -155,7 +168,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     const pieces = r.wayIds
       .map((id) => byId.get(id)?.geometry)
       .filter((g) => g?.type === "LineString")
-      .map((g) => (g!.coordinates as LngLat[]).map(project));
+      .map((g) => path(g!.coordinates as LngLat[]));
     if (!label || !pieces.length) continue;
     const longest = pieces.reduce((a, b) => (length(b) > length(a) ? b : a));
     for (const frac of LABEL_TRIES) {

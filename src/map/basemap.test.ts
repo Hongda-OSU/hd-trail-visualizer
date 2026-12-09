@@ -96,8 +96,21 @@ describe("renderBaseMap", () => {
   });
 
   it("writes numbers with at most two decimals", () => {
-    const { svg } = renderBaseMap(park, frame, crayon);
-    expect(svg).not.toMatch(/\d\.\d{3}/);
+    for (const zoom of [0.25, 1, 4]) {
+      expect(renderBaseMap(park, frame, crayon, { zoom }).svg).not.toMatch(/\d\.\d{3}/);
+    }
+  });
+
+  it("draws at other zooms with lines and text the same size in pixels", () => {
+    const sizes = (svg: string) => new Set(svg.match(/(stroke-width|font-size)="[\d.]+"/g));
+    const one = renderBaseMap(park, frame, crayon);
+    expect(sizes(one.svg)).toContain('font-size="21"');
+    expect(renderBaseMap(park, frame, crayon, { zoom: 1 }).svg).toBe(one.svg);
+    for (const zoom of [0.5, 2]) {
+      const other = renderBaseMap(park, frame, crayon, { zoom });
+      expect(Math.abs(other.proj.width - one.proj.width * zoom)).toBeLessThanOrEqual(1);
+      expect(sizes(other.svg)).toEqual(sizes(one.svg));
+    }
   });
 });
 
