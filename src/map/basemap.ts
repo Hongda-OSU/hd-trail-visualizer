@@ -2,17 +2,33 @@
 // names, drawn with rough.js in the order and with the parameters of
 // the M0 prototype.
 
-import { simplify, type XY } from "./geometry";
+import { inSmallNetwork, length, pointAt, simplify, type XY } from "./geometry";
 import { PX_PER_M, makeProjection, type Projection } from "./projection";
 import type { MapStyle } from "./styles";
 import { Pen, attrs, halo } from "./svg";
 import { TRAIL_HIGHWAYS, type BBox, type Feature, type LngLat, type Park, type Route } from "./types";
 
-const DRAWN_ROADS = ["tertiary", "secondary", "unclassified"];
-const DRAWN_WATERWAYS = ["river", "stream", "canal"];
-const LABEL_TRIES = [0.5, 0.3, 0.7, 0.15, 0.85];
+// What a zoom draws. Zoom 1 draws what M0 drew; zoomed out, things too
+// small to see are left out; zoomed in, minor roads and ditches join.
+const MAIN_ROADS = ["tertiary", "secondary", "unclassified"];
+/** Zoomed in only, half as wide: campground loops, parking aisles, town streets. */
+const MINOR_ROADS = ["service", "residential"];
+const WATERWAYS = ["river", "stream", "canal"];
+/** Zoomed in only. */
+const MINOR_WATERWAYS = ["ditch", "drain"];
+/** Zoomed out, lakes smaller than this across are left out. */
+const MIN_WATER_PX = 5;
+/**
+ * Zoomed out, streams, trails off the park's routes and named service
+ * roads are left out where they and the lines they touch, of the same
+ * kind, add up to less than this: a spur, a sidewalk, a short creek.
+ */
+const MIN_NETWORK_PX = 40;
 /** Zoomed out, nodes this close to the line through their neighbours only add bulk. */
 const SIMPLIFY_PX = 1;
+const LABEL_TRIES = [0.5, 0.3, 0.7, 0.15, 0.85];
+
+type Line = Feature & { geometry: { type: "LineString"; coordinates: LngLat[] } };
 
 export interface BaseMap {
   /** A `<g>` holding the whole map, clipped to the frame. */
@@ -50,36 +66,30 @@ export function isTrail(f: Feature): boolean {
   return f.geometry.type === "LineString" && TRAIL_HIGHWAYS.includes(f.properties.highway ?? "");
 }
 
-function within(coords: LngLat[], [w, s, e, n]: BBox): boolean {
+function isMainRoad(f: Feature): boolean {
+  const h = f.properties.highway ?? "";
+  return MAIN_ROADS.includes(h) || (h === "service" && !!f.properties.name);
+}
+
+function bounds(pts: [number, number][]): [number, number, number, number] {
   let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const [x, y] of coords) {
+  for (const [x, y] of pts) {
     if (x < minX) minX = x;
     if (x > maxX) maxX = x;
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
   }
+  return [minX, minY, maxX, maxY];
+}
+
+function within(coords: LngLat[], [w, s, e, n]: BBox): boolean {
+  const [minX, minY, maxX, maxY] = bounds(coords);
   return maxX >= w && minX <= e && maxY >= s && minY <= n;
 }
 
-function length(pts: XY[]): number {
-  let total = 0;
-  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-  return total;
-}
-
-/** The point `frac` of the way along a polyline. */
-export function pointAt(pts: XY[], frac: number): XY {
-  let goal = length(pts) * frac;
-  for (let i = 1; i < pts.length; i++) {
-    const [a, b] = [pts[i - 1], pts[i]];
-    const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (goal <= d) {
-      const t = d ? goal / d : 0;
-      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    }
-    goal -= d;
-  }
-  return pts[pts.length - 1];
+function smallerThan(pts: XY[], px: number): boolean {
+  const [minX, minY, maxX, maxY] = bounds(pts);
+  return maxX - minX < px && maxY - minY < px;
 }
 
 export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options: BaseMapOptions = {}): BaseMap {
@@ -97,15 +107,31 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     if (g.type === "Point") return within([g.coordinates], frame);
     return within(g.type === "Polygon" ? g.coordinates[0] : g.coordinates, frame);
   });
-  const lines = (pred: (f: Feature) => boolean) =>
-    visible.filter((f) => f.geometry.type === "LineString" && pred(f)) as (Feature & {
-      geometry: { type: "LineString"; coordinates: LngLat[] };
-    })[];
+  const visibleLines = visible.filter((f): f is Line => f.geometry.type === "LineString");
+  const onRoute = new Set(park.routes.flatMap((r) => r.wayIds));
+  const small = new Set<string>();
+  if (zoom < 1) {
+    const kinds = [
+      (f: Feature) => f.properties.waterway === "stream",
+      (f: Feature) => isTrail(f) && !onRoute.has(f.id),
+      (f: Feature) => f.properties.highway === "service" && !!f.properties.name,
+    ];
+    for (const kind of kinds) {
+      const ls = visibleLines.filter(kind);
+      const flags = inSmallNetwork(
+        ls.map((f) => f.geometry.coordinates.map(project)),
+        MIN_NETWORK_PX,
+      );
+      ls.forEach((f, i) => flags[i] && small.add(f.id));
+    }
+  }
+  const lines = (pred: (f: Feature) => boolean) => visibleLines.filter((f) => !small.has(f.id) && pred(f));
 
   const water: string[] = [];
   for (const f of visible) {
     if (f.geometry.type !== "Polygon" || f.properties.natural !== "water") continue;
     const [outer, ...holes] = f.geometry.coordinates;
+    if (zoom < 1 && smallerThan(outer.map(project), MIN_WATER_PX)) continue;
     water.push(
       pen.polygon(path(outer), {
         fill: style.water.fill,
@@ -130,7 +156,8 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     }
   }
 
-  const rivers = lines((f) => DRAWN_WATERWAYS.includes(f.properties.waterway ?? "")).map((f) =>
+  const waterways = zoom > 1 ? [...WATERWAYS, ...MINOR_WATERWAYS] : WATERWAYS;
+  const rivers = lines((f) => waterways.includes(f.properties.waterway ?? "")).map((f) =>
     pen.linearPath(path(f.geometry.coordinates), {
       stroke: style.river.stroke,
       strokeWidth: f.properties.waterway === "river" ? style.river.riverWidth : style.river.streamWidth,
@@ -138,18 +165,15 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     }),
   );
 
-  const roads = lines((f) => {
-    const h = f.properties.highway ?? "";
-    return DRAWN_ROADS.includes(h) || (h === "service" && !!f.properties.name);
-  }).map((f) =>
+  const minorRoads = zoom > 1 ? lines((f) => MINOR_ROADS.includes(f.properties.highway ?? "") && !isMainRoad(f)) : [];
+  const roads = [...minorRoads, ...lines(isMainRoad)].map((f) =>
     pen.linearPath(path(f.geometry.coordinates), {
       stroke: style.road.stroke,
-      strokeWidth: style.road.width,
+      strokeWidth: isMainRoad(f) ? style.road.width : style.road.width / 2,
       roughness: 0.6 * R,
     }),
   );
 
-  const onRoute = new Set(park.routes.flatMap((r) => r.wayIds));
   const trails = lines(isTrail).map((f) => {
     const hiking = onRoute.has(f.id);
     return pen.linearPath(path(f.geometry.coordinates), {

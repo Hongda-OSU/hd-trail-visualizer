@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { simplify, type XY } from "./geometry";
+import { inSmallNetwork, simplify, type XY } from "./geometry";
 
 describe("simplify", () => {
   it("drops points that stay within the tolerance", () => {
@@ -36,5 +36,23 @@ describe("simplify", () => {
       [0, 0],
     ];
     expect(simplify(ring, 1)).toEqual(ring);
+  });
+});
+
+describe("inSmallNetwork", () => {
+  it("measures each line together with the lines it touches", () => {
+    const a: XY[] = [
+      [0, 0],
+      [10, 0],
+    ];
+    const b: XY[] = [
+      [10, 0],
+      [10, 10],
+    ];
+    const alone: XY[] = [
+      [50, 50],
+      [55, 50],
+    ];
+    expect(inSmallNetwork([a, b, alone], 15)).toEqual([false, false, true]);
   });
 });

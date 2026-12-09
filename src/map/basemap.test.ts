@@ -4,7 +4,7 @@ import { renderBaseMap, trailName } from "./basemap";
 import { TrailIndex } from "./hit";
 import { expandBBox, makeProjection } from "./projection";
 import { crayon } from "./styles";
-import type { BBox, Park } from "./types";
+import type { BBox, FeatureProps, LngLat, Park } from "./types";
 
 const park: Park = {
   id: "way-1",
@@ -76,6 +76,54 @@ const park: Park = {
 
 const frame: BBox = expandBBox(park.bbox, 500);
 
+const line = (id: string, coordinates: LngLat[], properties: FeatureProps) => ({
+  type: "Feature" as const,
+  id,
+  geometry: { type: "LineString" as const, coordinates },
+  properties,
+});
+
+/** The test park plus things only some zooms draw. */
+const detailed: Park = {
+  ...park,
+  features: [
+    ...park.features,
+    // An 86 m footway touching nothing: 6 px at zoom 1/4.
+    line(
+      "way/20",
+      [
+        [-86.205, 39.175],
+        [-86.204, 39.175],
+      ],
+      { highway: "footway" },
+    ),
+    line(
+      "way/21",
+      [
+        [-86.255, 39.175],
+        [-86.25, 39.175],
+      ],
+      { highway: "service" },
+    ),
+    {
+      type: "Feature",
+      id: "way/22",
+      geometry: {
+        type: "Polygon",
+        coordinates: [
+          [
+            [-86.215, 39.155],
+            [-86.2147, 39.155],
+            [-86.2147, 39.1553],
+            [-86.215, 39.155],
+          ],
+        ],
+      },
+      properties: { natural: "water" },
+    },
+  ],
+};
+
 describe("renderBaseMap", () => {
   it("gives the same markup for the same input", () => {
     const a = renderBaseMap(park, frame, crayon).svg;
@@ -99,6 +147,18 @@ describe("renderBaseMap", () => {
     for (const zoom of [0.25, 1, 4]) {
       expect(renderBaseMap(park, frame, crayon, { zoom }).svg).not.toMatch(/\d\.\d{3}/);
     }
+  });
+
+  it("leaves out what is too small to see zoomed out, and adds minor roads zoomed in", () => {
+    const paths = (zoom: number, layer: string) => {
+      const svg = renderBaseMap(detailed, frame, crayon, { zoom }).svg;
+      return svg.split(`data-layer="${layer}">`)[1].split("</g>")[0].match(/<path/g)?.length ?? 0;
+    };
+    expect(paths(0.25, "trails")).toBe(paths(1, "trails") - 1);
+    expect(paths(0.25, "water")).toBeLessThan(paths(1, "water"));
+    expect(paths(0.25, "rivers")).toBe(paths(1, "rivers"));
+    expect(paths(1, "roads")).toBe(0);
+    expect(paths(2, "roads")).toBe(1);
   });
 
   it("draws at other zooms with lines and text the same size in pixels", () => {
