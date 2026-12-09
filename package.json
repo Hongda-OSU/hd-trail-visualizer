@@ -13,8 +13,6 @@
     "check": "tsc && eslint . && prettier --check . && vitest run --passWithNoTests && cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings"
   },
   "dependencies": {
-    "@fontsource/caveat": "^5.3.0",
-    "@fontsource/zcool-kuaile": "^5.3.0",
     "@stylexjs/stylex": "^0.19.2",
     "@tauri-apps/api": "^2",
     "d3-selection": "^3.0.1",
