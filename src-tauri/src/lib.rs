@@ -1,12 +1,15 @@
 mod park;
+mod routing;
 mod store;
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use park::{Candidate, Park, ParkSummary, Progress};
+use routing::{Coord, Graph, Routed};
 use tauri::ipc::Channel;
-use tauri::{Manager, WindowEvent};
+use tauri::{Manager, State, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 /// Counts window moves and resizes, so only the last of a burst saves.
@@ -14,6 +17,28 @@ static WINDOW_CHANGES: AtomicU64 = AtomicU64::new(0);
 
 /// Quiet time after moving or resizing the window before it is saved.
 const WINDOW_SAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// The trail network of the park last opened, by park id.
+#[derive(Default)]
+struct OpenGraph(Mutex<Option<(String, Arc<Graph>)>>);
+
+impl OpenGraph {
+    fn set(&self, value: Option<(String, Arc<Graph>)>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = value;
+    }
+
+    fn get(&self, park_id: &str) -> Option<Arc<Graph>> {
+        let open = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        open.as_ref()
+            .filter(|(id, _)| id == park_id)
+            .map(|(_, g)| g.clone())
+    }
+
+    fn forget(&self, park_id: &str) {
+        let mut open = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        open.take_if(|(id, _)| id == park_id);
+    }
+}
 
 #[tauri::command]
 async fn search_parks(query: String) -> Result<Vec<Candidate>, String> {
@@ -24,12 +49,16 @@ async fn search_parks(query: String) -> Result<Vec<Candidate>, String> {
 async fn download_park(
     osm_id: String,
     on_progress: Channel<Progress>,
+    graph: State<'_, OpenGraph>,
 ) -> Result<ParkSummary, String> {
     // A closed page just stops hearing about progress.
-    park::download(&osm_id, |p| {
+    let summary = park::download(&osm_id, |p| {
         let _ = on_progress.send(p);
     })
-    .await
+    .await?;
+    // A park open while it re-downloads routes on the new data.
+    graph.forget(&summary.id);
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -38,8 +67,30 @@ fn list_parks() -> Result<Vec<ParkSummary>, String> {
 }
 
 #[tauri::command]
-fn load_park(id: String) -> Result<Park, String> {
-    park::load(&id)
+fn load_park(id: String, graph: State<OpenGraph>) -> Result<Park, String> {
+    let park = park::load(&id)?;
+    graph.set(Some((id, Arc::new(Graph::new(&park)))));
+    Ok(park)
+}
+
+/// Joins a step's points along the trails of park `park_id`; points
+/// farther than `snap_meters` from any trail stay where they are.
+#[tauri::command]
+fn route(
+    park_id: String,
+    points: Vec<Coord>,
+    snap_meters: f64,
+    graph: State<OpenGraph>,
+) -> Result<Routed, String> {
+    let g = match graph.get(&park_id) {
+        Some(g) => g,
+        None => {
+            let g = Arc::new(Graph::new(&park::load(&park_id)?));
+            graph.set(Some((park_id, g.clone())));
+            g
+        }
+    };
+    Ok(g.route(&points, snap_meters))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -47,6 +98,7 @@ pub fn run() {
     tauri::Builder::default()
         // Reopens the window where it was last closed, on the same screen.
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .manage(OpenGraph::default())
         // The plugin saves only as the app exits, which a killed or
         // crashed app never reaches; saving once a move or resize
         // settles does not depend on it.
@@ -66,7 +118,8 @@ pub fn run() {
             search_parks,
             download_park,
             list_parks,
-            load_park
+            load_park,
+            route
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
