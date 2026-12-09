@@ -142,6 +142,11 @@ pub fn list() -> Result<Vec<ParkSummary>, String> {
     Ok(parks)
 }
 
+/// Whether park `id` has a file, for trips whose park file is gone.
+pub fn exists(id: &str) -> bool {
+    park_path(id).is_ok_and(|p| p.is_file())
+}
+
 pub fn load(id: &str) -> Result<Park, String> {
     let bytes = fs::read(park_path(id)?).map_err(|e| format!("读不到公园文件：{e}"))?;
     serde_json::from_slice(&bytes).map_err(|e| format!("公园文件损坏：{e}"))

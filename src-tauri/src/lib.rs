@@ -1,6 +1,7 @@
 mod park;
 mod routing;
 mod store;
+mod trips;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,6 +12,7 @@ use routing::{Coord, Graph, Routed};
 use tauri::ipc::Channel;
 use tauri::{Manager, State, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+use trips::{Trip, TripEntry, TripFile};
 
 /// Counts window moves and resizes, so only the last of a burst saves.
 static WINDOW_CHANGES: AtomicU64 = AtomicU64::new(0);
@@ -107,6 +109,31 @@ fn match_stroke(
     Ok(graph_of(&graph, park_id)?.match_stroke(&stroke, snap_meters))
 }
 
+/// Every trip, newest first, with files that are not valid trips.
+#[tauri::command]
+fn list_trips() -> Result<Vec<TripEntry>, String> {
+    trips::list(&trips::dir(), park::exists)
+}
+
+#[tauri::command]
+fn load_trip(file: String) -> Result<Trip, String> {
+    trips::load(&trips::dir(), &file)
+}
+
+/// Starts an empty trip in park `park_id` on `date` (`YYYY-MM-DD`).
+#[tauri::command]
+fn create_trip(park_id: String, date: String, title: String) -> Result<TripFile, String> {
+    let park = park::load(&park_id)?;
+    trips::create(&trips::dir(), &park.id, &park.name, &date, &title)
+}
+
+/// Saves a trip read from `file`; the file it is in now comes back,
+/// renamed if its date changed.
+#[tauri::command]
+fn save_trip(file: String, trip: Trip) -> Result<TripFile, String> {
+    trips::save(&trips::dir(), &file, trip)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -134,7 +161,11 @@ pub fn run() {
             list_parks,
             load_park,
             route,
-            match_stroke
+            match_stroke,
+            list_trips,
+            load_trip,
+            create_trip,
+            save_trip
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
