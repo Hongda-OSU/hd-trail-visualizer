@@ -166,7 +166,8 @@ describe("renderBaseMap", () => {
     expect(paths(0.25, "water")).toBeLessThan(paths(1, "water"));
     expect(paths(0.25, "rivers")).toBe(paths(1, "rivers"));
     expect(paths(1, "roads")).toBe(0);
-    expect(paths(2, "roads")).toBe(1);
+    // One service road: its edges, then its middle.
+    expect(paths(2, "roads")).toBe(2);
   });
 
   it("names routes and lakes, and other trails only in a park without routes", () => {

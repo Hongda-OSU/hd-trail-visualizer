@@ -60,8 +60,13 @@ export class Pen {
       .join("");
   }
 
+  /** A line to draw more than once with `svg`, the same wobble each time. */
+  linearDrawable(pts: [number, number][], o: Options): Drawable {
+    return this.gen.linearPath(pts, this.opts(o));
+  }
+
   linearPath(pts: [number, number][], o: Options): string {
-    return this.svg(this.gen.linearPath(pts, this.opts(o)));
+    return this.svg(this.linearDrawable(pts, o));
   }
 
   polygon(pts: [number, number][], o: Options): string {

@@ -218,13 +218,23 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
   );
 
   const minorRoads = zoom > 1 ? lines((f) => MINOR_ROADS.includes(f.properties.highway ?? "") && !isMainRoad(f)) : [];
-  const roads = [...minorRoads, ...lines(isMainRoad)].map((f) =>
-    pen.linearPath(path(f.geometry.coordinates), {
+  const roadLines = [...minorRoads, ...lines(isMainRoad)].map((f) => {
+    const scale = isMainRoad(f) ? 1 : 0.5;
+    const d = pen.linearDrawable(path(f.geometry.coordinates), {
       stroke: style.road.stroke,
-      strokeWidth: isMainRoad(f) ? style.road.width : style.road.width / 2,
+      strokeWidth: style.road.width * scale,
       roughness: 0.6 * R,
-    }),
-  );
+    });
+    return { d, scale };
+  });
+  // Every road's edges before any road's middle, so crossings join up.
+  const inner = style.road.inner;
+  const roads = [
+    ...roadLines.map((r) => pen.svg(r.d)),
+    ...(inner
+      ? roadLines.map((r) => pen.svg(r.d, { stroke: inner.stroke, "stroke-width": inner.width * r.scale }))
+      : []),
+  ];
 
   const trailLines = lines(isTrail);
   const trails = trailLines.map((f) => {
