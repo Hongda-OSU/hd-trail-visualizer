@@ -1,5 +1,5 @@
 // Typed wrappers around the Rust commands in src-tauri/src/lib.rs.
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { BBox, Park } from "./map/types";
 
 export interface Candidate {
@@ -21,9 +21,17 @@ export interface ParkSummary {
   fetchedAt: string;
 }
 
+/** What a download is doing; `attempt` counts rounds over the servers from 1. */
+export type DownloadProgress =
+  { kind: "trying"; server: string; attempt: number } | { kind: "waiting"; seconds: number; attempt: number };
+
 export const api = {
   searchParks: (query: string) => invoke<Candidate[]>("search_parks", { query }),
-  downloadPark: (osmId: string) => invoke<ParkSummary>("download_park", { osmId }),
+  downloadPark: (osmId: string, onProgress: (p: DownloadProgress) => void) => {
+    const channel = new Channel<DownloadProgress>();
+    channel.onmessage = onProgress;
+    return invoke<ParkSummary>("download_park", { osmId, onProgress: channel });
+  },
   listParks: () => invoke<ParkSummary[]>("list_parks"),
   loadPark: (id: string) => invoke<Park>("load_park", { id }),
 };

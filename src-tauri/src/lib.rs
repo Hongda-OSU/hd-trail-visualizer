@@ -1,7 +1,8 @@
 mod park;
 mod store;
 
-use park::{Candidate, Park, ParkSummary};
+use park::{Candidate, Park, ParkSummary, Progress};
+use tauri::ipc::Channel;
 
 #[tauri::command]
 async fn search_parks(query: String) -> Result<Vec<Candidate>, String> {
@@ -9,8 +10,15 @@ async fn search_parks(query: String) -> Result<Vec<Candidate>, String> {
 }
 
 #[tauri::command]
-async fn download_park(osm_id: String) -> Result<ParkSummary, String> {
-    park::download(&osm_id).await
+async fn download_park(
+    osm_id: String,
+    on_progress: Channel<Progress>,
+) -> Result<ParkSummary, String> {
+    // A closed page just stops hearing about progress.
+    park::download(&osm_id, |p| {
+        let _ = on_progress.send(p);
+    })
+    .await
 }
 
 #[tauri::command]

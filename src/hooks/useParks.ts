@@ -1,12 +1,13 @@
 // The downloaded parks, and downloads in flight. Lives in App so a
 // download keeps going when you switch pages.
 import { useCallback, useEffect, useState } from "react";
-import { api, errorText, type ParkSummary } from "../api";
+import { api, errorText, type DownloadProgress, type ParkSummary } from "../api";
 
 export interface Download {
   osmId: string;
   name: string;
   startedAt: number;
+  progress?: DownloadProgress;
   error?: string;
 }
 
@@ -39,7 +40,9 @@ export function useParks() {
     async (osmId: string, name: string) => {
       setDownloads((d) => ({ ...d, [osmId]: { osmId, name, startedAt: Date.now() } }));
       try {
-        const park = await api.downloadPark(osmId);
+        const park = await api.downloadPark(osmId, (progress) =>
+          setDownloads((d) => (d[osmId] ? { ...d, [osmId]: { ...d[osmId], progress } } : d)),
+        );
         setDownloads((d) => without(d, osmId));
         setRevisions((r) => ({ ...r, [park.id]: (r[park.id] ?? 0) + 1 }));
         refresh();

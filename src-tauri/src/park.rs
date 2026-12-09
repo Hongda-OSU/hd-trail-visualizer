@@ -11,13 +11,20 @@ use serde_json::{Map, Value, json};
 
 use crate::store;
 
-/// The main Overpass instance first, then public mirrors. The main one
-/// is often busy (429/504) or down (502) for minutes at a time.
+/// The main Overpass instance first, then public instances that hold
+/// the whole planet. On 2026-12-08 the main one refused with 502 "at
+/// capacity", openstreetmap.fr downloaded Starved Rock in 2 s, mail.ru
+/// in 25 s and lz4 (FOSSGIS, like the main one) in 48 s;
+/// private.coffee and kumi.systems answered with an error page.
 const OVERPASS_URLS: &[&str] = &[
     "https://overpass-api.de/api/interpreter",
-    "https://overpass.private.coffee/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "https://lz4.overpass-api.de/api/interpreter",
 ];
+/// Seconds to wait before going round the servers again when none of
+/// them answered: about a minute in all.
+const RETRY_WAITS: &[u64] = &[2, 4, 8, 16, 32];
 /// Searching by name worldwide takes Overpass over a minute (often a
 /// timeout), so search goes to Nominatim (then Photon); downloads stay
 /// on Overpass.
@@ -301,33 +308,95 @@ fn parse_search(body: &Value) -> Vec<Candidate> {
     out
 }
 
-/// Asks each Overpass instance in turn until one answers; a busy or
-/// unreachable one passes the query on to the next.
-async fn overpass(client: &reqwest::Client, query: &str) -> Result<Value, String> {
-    let mut last = String::from(BUSY);
-    for url in OVERPASS_URLS {
-        let res = match client.post(*url).form(&[("data", query)]).send().await {
-            Ok(res) if is_busy(res.status()) => continue,
-            Ok(res) => res,
-            Err(e) => {
-                last = http_error(e);
-                continue;
-            }
-        };
-        let body = check(res).await?;
-        // A broken instance still answers 200, with an HTML page saying
-        // "runtime error" instead of JSON.
-        if !body.trim_start().starts_with('{') {
-            continue;
-        }
-        return serde_json::from_str(&body).map_err(|e| format!("下载的数据不完整：{e}"));
+/// What a download is doing, for the line under the progress bar.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum Progress {
+    /// Asking `server` (a host name); `attempt` counts rounds from 1.
+    Trying { server: String, attempt: u32 },
+    /// No server answered; round `attempt` starts in `seconds`.
+    Waiting { seconds: u64, attempt: u32 },
+}
+
+fn host(url: &str) -> &str {
+    url.split('/').nth(2).unwrap_or(url)
+}
+
+/// Overpass's answer as JSON, or why it is not usable.
+fn parse_overpass(body: &str) -> Result<Value, String> {
+    // A broken instance still answers 200, with an HTML page saying
+    // "runtime error" instead of JSON.
+    if !body.trim_start().starts_with('{') {
+        return Err("服务器出错，没有返回数据".into());
     }
-    Err(last)
+    let v: Value = serde_json::from_str(body).map_err(|e| format!("下载的数据不完整：{e}"))?;
+    // A query that runs out of time or memory also answers 200, with
+    // part of the data and a "runtime error" remark.
+    if v["remark"].as_str().is_some_and(|r| r.contains("error")) {
+        return Err("服务器没来得及处理完".into());
+    }
+    Ok(v)
+}
+
+async fn ask(client: &reqwest::Client, url: &str, query: &str) -> Result<Value, String> {
+    let res = client
+        .post(url)
+        .form(&[("data", query)])
+        .send()
+        .await
+        .map_err(http_error)?;
+    parse_overpass(&check(res).await?)
+}
+
+async fn sleep(d: Duration) {
+    // Tauri's runtime has no timer, so a blocking thread does the wait.
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(d)).await;
+}
+
+async fn overpass(
+    client: &reqwest::Client,
+    query: &str,
+    progress: &impl Fn(Progress),
+) -> Result<Value, String> {
+    ask_until_answered(client, OVERPASS_URLS, RETRY_WAITS, query, progress).await
+}
+
+/// Asks each server in turn until one answers. When none does, waits
+/// `waits[0]` seconds and goes round again, then `waits[1]`, and so on.
+async fn ask_until_answered(
+    client: &reqwest::Client,
+    servers: &[&str],
+    waits: &[u64],
+    query: &str,
+    progress: &impl Fn(Progress),
+) -> Result<Value, String> {
+    let mut last = String::from(BUSY);
+    let rounds = waits.len() as u32 + 1;
+    for attempt in 1..=rounds {
+        if attempt > 1 {
+            let seconds = waits[attempt as usize - 2];
+            progress(Progress::Waiting { seconds, attempt });
+            sleep(Duration::from_secs(seconds)).await;
+        }
+        for url in servers {
+            let server = host(url).to_string();
+            progress(Progress::Trying { server, attempt });
+            match ask(client, url, query).await {
+                Ok(v) => return Ok(v),
+                Err(e) => last = format!("{}：{e}", host(url)),
+            }
+        }
+    }
+    Err(format!(
+        "{} 台 OpenStreetMap 服务器试了 {rounds} 轮都没下载成功，请过一会儿再试。最后一次：{last}",
+        servers.len()
+    ))
 }
 
 /// Downloads a park (new or again) and replaces its cached file only
-/// once the new data is complete.
-pub async fn download(osm_id: &str) -> Result<ParkSummary, String> {
+/// once the new data is complete. `progress` hears which server is
+/// being asked and when it waits to try again.
+pub async fn download(osm_id: &str, progress: impl Fn(Progress)) -> Result<ParkSummary, String> {
     let (kind, num) = osm_id.split_once('/').ok_or("无效的 OSM id")?;
     if !matches!(kind, "way" | "relation") || num.parse::<u64>().is_err() {
         return Err(format!("无效的 OSM id：{osm_id}"));
@@ -336,6 +405,7 @@ pub async fn download(osm_id: &str) -> Result<ParkSummary, String> {
     let head = overpass(
         &client,
         &format!("[out:json][timeout:30];{kind}({num});out tags bb;"),
+        &progress,
     )
     .await?;
     let el = head["elements"]
@@ -346,7 +416,8 @@ pub async fn download(osm_id: &str) -> Result<ParkSummary, String> {
     let bbox = [f("minlon")?, f("minlat")?, f("maxlon")?, f("maxlat")?];
     let name = el["tags"]["name"].as_str().unwrap_or(osm_id).to_string();
 
-    let raw = overpass(&client, &download_query(expand(bbox, MARGIN_M))).await?;
+    let query = download_query(expand(bbox, MARGIN_M));
+    let raw = overpass(&client, &query, &progress).await?;
     let park = simplify(osm_id, &name, bbox, &raw, store::now_iso());
     if !park.features.iter().any(is_trail) {
         return Err("下载的数据里没有步道，保留原来的数据".into());
@@ -877,6 +948,68 @@ mod tests {
                 .any(|f| f["properties"]["name"] == "Ogle Lake")
         );
     }
+    #[test]
+    fn overpass_errors_inside_a_200_answer_count_as_failures() {
+        let html = r#"<?xml version="1.0" encoding="UTF-8"?>
+<html><body><p><strong>Error</strong>: runtime error: open64: 2 No such file</p></body></html>"#;
+        assert!(parse_overpass(html).is_err());
+        assert!(parse_overpass(r#"{"elements": [{"type": "node""#).is_err());
+        let partial = r#"{"elements": [], "remark": "runtime error: Query timed out in \"query\" at line 3 after 121 seconds."}"#;
+        assert!(parse_overpass(partial).is_err());
+        let ok = r#"{"elements": [{"type": "node", "id": 1}]}"#;
+        assert_eq!(parse_overpass(ok).unwrap()["elements"][0]["id"], 1);
+    }
+
+    #[test]
+    fn progress_names_the_server_host() {
+        assert_eq!(host(OVERPASS_URLS[1]), "overpass.openstreetmap.fr");
+        let p = Progress::Trying {
+            server: "overpass.openstreetmap.fr".into(),
+            attempt: 2,
+        };
+        assert_eq!(
+            serde_json::to_value(p).unwrap(),
+            json!({"kind": "trying", "server": "overpass.openstreetmap.fr", "attempt": 2})
+        );
+    }
+
+    #[tokio::test]
+    async fn goes_round_the_servers_again_after_each_wait() {
+        // Nothing listens on port 9 here, so every ask fails at once.
+        let servers = ["http://127.0.0.1:9/a", "http://127.0.0.1:9/b"];
+        let heard = std::sync::Mutex::new(vec![]);
+        let err = ask_until_answered(&client().unwrap(), &servers, &[0, 0], "q", &|p| {
+            heard.lock().unwrap().push(p)
+        })
+        .await
+        .unwrap_err();
+        let trying = |attempt| Progress::Trying {
+            server: "127.0.0.1:9".into(),
+            attempt,
+        };
+        let waiting = |attempt| Progress::Waiting {
+            seconds: 0,
+            attempt,
+        };
+        assert_eq!(
+            heard.into_inner().unwrap(),
+            [
+                trying(1),
+                trying(1),
+                waiting(2),
+                trying(2),
+                trying(2),
+                waiting(3),
+                trying(3),
+                trying(3),
+            ]
+        );
+        assert!(
+            err.starts_with("2 台 OpenStreetMap 服务器试了 3 轮"),
+            "{err}"
+        );
+    }
+
     /// Talks to Nominatim and Overpass and writes the park file into
     /// the app's data folder, as the app's download does:
     /// `cargo test -- --ignored downloads_brown_county`.
@@ -888,7 +1021,9 @@ mod tests {
             found.iter().any(|c| c.osm_id == "way/280173685"),
             "{found:?}"
         );
-        let p = download("way/280173685").await.unwrap();
+        let p = download("way/280173685", |p| println!("{p:?}"))
+            .await
+            .unwrap();
         assert_eq!(p.id, "way-280173685");
         assert!(list().unwrap().iter().any(|s| s.id == p.id));
         assert!(load(&p.id).unwrap().features.len() > 1000);
