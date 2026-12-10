@@ -12,7 +12,7 @@ import type { Park } from "../map/types";
 import { canPlace, canTrace, drawable } from "../tripEdit";
 import { Button, Dialog, Icon, ui } from "../ui";
 import { DownloadStatus } from "./DownloadStatus";
-import { MapCanvas, type Mark } from "./MapCanvas";
+import { MapCanvas, type Handle, type Mark } from "./MapCanvas";
 import { mapPage } from "./ParkMap";
 import { StepList } from "./StepList";
 
@@ -63,16 +63,24 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
     return () => window.removeEventListener("keydown", onKey);
   }, [undo]);
 
-  // A step without a line yet shows its placed points as dots; the map
-  // shows a stroke itself until its line is drawn.
+  // The selected step's placed points can be dragged, once it is no
+  // longer a walk that could be traced: a stroke begins where the walk
+  // starts, which would grab its first point instead.
+  const current = steps.find((s) => s.key === editor.selected);
+  const movable = current && canPlace(current) && !canTrace(current) ? current : undefined;
+  const handles = useMemo<Handle[]>(
+    () => movable?.points.map((at) => ({ at, color: crayon[movable.mode].stroke })) ?? [],
+    [movable],
+  );
+  // Other steps without a line yet show their placed points as dots; the
+  // map shows a stroke itself until its line is drawn.
   const marks = useMemo<Mark[]>(
     () =>
       steps
-        .filter((s) => !drawable(s) && s.input === "points")
+        .filter((s) => !drawable(s) && s.input === "points" && s !== movable)
         .flatMap((s) => s.points.map((at) => ({ at, color: crayon[s.mode].stroke }))),
-    [steps],
+    [steps, movable],
   );
-  const current = steps.find((s) => s.key === editor.selected);
 
   const back = async () => {
     if (await flush()) onBack();
@@ -155,6 +163,8 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
                 marks={marks}
                 onPick={current && canPlace(current) ? editor.addPoint : undefined}
                 onStroke={current && canTrace(current) ? editor.addStroke : undefined}
+                handles={handles}
+                onDragHandle={movable && editor.dragPoint}
               />
             </div>
             <StepList editor={editor} />

@@ -1,7 +1,8 @@
 // The hand-drawn map, with a trip over it if one is given, and zoom
 // and pan. Trackpad: pinch zooms, two fingers pan. Mouse: drag pans,
 // or draws a stroke when `onStroke` is given, and then pans with Space
-// held; a click without a drag places a point when `onPick` is given.
+// held; a click without a drag places a point when `onPick` is given;
+// dragging a handle moves it.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { select } from "d3-selection";
@@ -53,6 +54,12 @@ export interface Mark {
   color: string;
 }
 
+/** A point that can be dragged; drawn as a ring, the same size on screen at any zoom. */
+export type Handle = Mark;
+
+/** Whether a pointer event began on a handle. */
+const onHandle = (e: Event) => e.target instanceof Element && !!e.target.closest("[data-handle]");
+
 const styles = stylex.create({
   root: {
     position: "relative",
@@ -66,6 +73,7 @@ const styles = stylex.create({
   svg: { display: "block", width: "100%", height: "100%", cursor: "grab" },
   picking: { cursor: "crosshair" },
   panning: { cursor: "grab" },
+  handle: { cursor: "move" },
   tip: {
     position: "absolute",
     pointerEvents: "none",
@@ -117,6 +125,8 @@ export function MapCanvas({
   marks = [],
   onPick,
   onStroke,
+  handles = [],
+  onDragHandle,
 }: {
   park: Park;
   trip?: TripDrawing;
@@ -125,6 +135,9 @@ export function MapCanvas({
   onPick?: (at: LngLat, snapM: number) => void;
   /** Called with a line drawn by dragging and how far, in metres, it may snap. */
   onStroke?: (drawn: LngLat[], snapM: number) => void;
+  handles?: Handle[];
+  /** Called with handle `i`, where it is dragged to and how far it may snap, once a frame; `done` as it is let go. */
+  onDragHandle?: (i: number, at: LngLat, snapM: number, done: boolean) => void;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const viewRef = useRef<SVGGElement>(null);
@@ -138,8 +151,9 @@ export function MapCanvas({
   const [spaceHeld, setSpaceHeld] = useState(false);
   // The stroke being drawn, or just drawn and not yet on the map, in zoom 1's pixels.
   const [stroke, setStroke] = useState<[number, number][] | null>(null);
-  // A drawn stroke ends in a click, which must not place a point.
-  const strokeEnded = useRef(false);
+  // A press that drew a stroke or dragged a handle ends in a click,
+  // which must not place a point.
+  const noClick = useRef(false);
   // The drawings of `trip` at each zoom drawn so far.
   const drawn = useRef<{ trip?: TripDrawing; byZoom: Map<number, string> }>({ byZoom: new Map() });
 
@@ -187,11 +201,12 @@ export function MapCanvas({
       .scaleExtent([fitK * 0.8, MAX_ZOOM])
       .clickDistance(CLICK_PX)
       // Wheel events zoom only when pinching (ctrlKey); scrolling pans below.
-      // A drag draws instead when tracing, unless Space is held.
+      // A drag draws instead when tracing, unless Space is held, and on
+      // a handle moves the handle.
       .filter((e: Event) =>
         e.type === "wheel"
           ? (e as WheelEvent).ctrlKey
-          : !(e as MouseEvent).button && (space.current || !tracing.current),
+          : !(e as MouseEvent).button && (space.current || (!tracing.current && !onHandle(e))),
       )
       .on("zoom", (e: D3ZoomEvent<SVGSVGElement, unknown>) => {
         viewRef.current?.setAttribute("transform", e.transform.toString());
@@ -281,17 +296,47 @@ export function MapCanvas({
   const snapM = () => PICK_PX / (proj.pxPerM * zoomTransform(svgRef.current!).k);
 
   const onClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (strokeEnded.current) {
-      strokeEnded.current = false;
+    if (noClick.current) {
+      noClick.current = false;
       return;
     }
     if (onPick) onPick(proj.invert(mapPoint(e)), snapM());
   };
 
+  // Moves handle `i` with the pointer while the button is down, anywhere
+  // in the window; a press that does not move leaves it be.
+  const dragHandle = (i: number, e: React.MouseEvent, onDrag: NonNullable<typeof onDragHandle>) => {
+    noClick.current = true;
+    const start = [e.clientX, e.clientY];
+    let moved = false;
+    let frame = 0;
+    let latest: MouseEvent | null = null;
+    const move = (ev: MouseEvent) => {
+      moved ||= Math.hypot(ev.clientX - start[0], ev.clientY - start[1]) >= CLICK_PX;
+      if (!moved) return;
+      latest = ev;
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        if (latest) onDrag(i, proj.invert(mapPoint(latest)), snapM(), false);
+      });
+    };
+    const up = (ev: MouseEvent) => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      cancelAnimationFrame(frame);
+      if (moved) onDrag(i, proj.invert(mapPoint(ev)), snapM(), true);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
   // Draws a stroke while the button is down, anywhere in the window.
   const onMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
-    strokeEnded.current = false;
-    if (e.button || !onStroke || space.current) return;
+    noClick.current = false;
+    if (e.button || space.current) return;
+    const handle = e.target instanceof Element && e.target.closest("[data-handle]");
+    if (handle && onDragHandle) return dragHandle(Number(handle.getAttribute("data-handle")), e, onDragHandle);
+    if (!onStroke) return;
     setStroke(null);
     const start = [e.clientX, e.clientY];
     let points = [mapPoint(e)];
@@ -312,7 +357,7 @@ export function MapCanvas({
       window.removeEventListener("mouseup", up);
       if (!drawing) return;
       add(ev);
-      strokeEnded.current = true;
+      noClick.current = true;
       if (points.length > 1) onStroke(points.map(proj.invert), snapM());
     };
     window.addEventListener("mousemove", move);
@@ -382,6 +427,17 @@ export function MapCanvas({
                 strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
               />
+            );
+          })}
+          {handles.map((h, i) => {
+            const [x, y] = proj.project(h.at);
+            // Not quite zero long, so its round caps take the pointer too.
+            const d = `M${x} ${y}h0.001`;
+            return (
+              <g key={i} data-handle={i} {...stylex.props(styles.handle)}>
+                <path d={d} stroke={h.color} strokeWidth={16} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                <path d={d} stroke="#ffffff" strokeWidth={8} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+              </g>
             );
           })}
         </g>

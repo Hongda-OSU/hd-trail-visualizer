@@ -131,7 +131,7 @@ function hint(s: EditStep | undefined, n: number | null): string {
   const pan = "按住空格可以拖动地图。";
   if (canTrace(s) && canPlace(s)) return `在地图上按住拖动，沿步道描出${which}；也可以依次点下经过的地方。${pan}`;
   if (canTrace(s)) return `按住拖动接着描${which}，⌘Z 撤掉上一笔。${pan}`;
-  if (canPlace(s)) return `在地图上点一下，给${which}加一个点。`;
+  if (canPlace(s)) return `在地图上点一下，给${which}加一个点${s.points.length ? "；拖动圆点可以移动它" : ""}。`;
   return "";
 }
 

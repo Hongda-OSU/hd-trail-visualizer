@@ -10,6 +10,7 @@ import {
   complete,
   deleteStep,
   fromTrip,
+  movePoint,
   needsRoute,
   nextRoute,
   setNote,
@@ -90,6 +91,47 @@ describe("applyRoute", () => {
     const again = addPoint(free, 1, A, 10);
     const none = applyRoute(again, 1, again[0].points, { path: [A, B, C, A], meters: 4000, freeRanges: [] });
     expect(none[0]).not.toHaveProperty("freeRanges");
+  });
+});
+
+describe("movePoint", () => {
+  it("makes a walk wait for a route for the moved point", () => {
+    const moved = movePoint(routedWalk(1), 1, 1, C, 10);
+    expect(moved[0].points).toEqual([A, C]);
+    expect(needsRoute(moved[0])).toBe(true);
+  });
+
+  it("snaps a walk read from its file as far as the drag reaches", () => {
+    const [read] = fromTrip({
+      ...trip,
+      steps: [{ mode: "walk", input: "points", points: [A, B], path: [A, B], meters: 9 }],
+    });
+    expect(movePoint([read], read.key, 1, C, 30)[0].snapM).toBe(30);
+  });
+
+  it("redraws a drive at once", () => {
+    const steps = addPoint(addPoint(addStep([], "drive", 1), 1, A, 10), 1, B, 10);
+    const moved = movePoint(steps, 1, 0, C, 10);
+    expect(moved[0]).toMatchObject({ points: [C, B], path: [C, B] });
+    expect(moved[0].meters).not.toBe(steps[0].meters);
+  });
+
+  it("leaves traced steps and points it does not have alone", () => {
+    const traced = addStroke(addStep([], "walk", 1), 1, [A, B], 10);
+    expect(movePoint(traced, 1, 0, C, 10)).toEqual(traced);
+    const walk = routedWalk(1);
+    expect(movePoint(walk, 1, 5, C, 10)).toEqual(walk);
+  });
+
+  it("shows a reply for where a dragged point was a moment ago", () => {
+    const first = movePoint(routedWalk(1), 1, 1, C, 10);
+    const second = movePoint(first, 1, 1, B, 10);
+    const late = { path: [A, C], meters: 5, freeRanges: [] };
+    expect(applyRoute(second, 1, first[0].points, late)).toEqual(second);
+    const shown = applyRoute(second, 1, first[0].points, late, true);
+    expect(shown[0].path).toEqual([A, C]);
+    // Still waits for the reply to where the point is now.
+    expect(needsRoute(shown[0])).toBe(true);
   });
 });
 

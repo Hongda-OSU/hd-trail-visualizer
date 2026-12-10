@@ -18,6 +18,8 @@ interface Editing {
   /** Earlier `steps`, newest last. */
   history: EditStep[][];
   selected: number | null;
+  /** The steps from before a point began to be dragged; the drag goes into the history as one change. */
+  dragFrom?: EditStep[];
 }
 
 export function useTripEditor(openFile: string) {
@@ -58,7 +60,7 @@ export function useTripEditor(openFile: string) {
   useEffect(() => {
     if (!parkId || !steps) return;
     const apply = (key: number, upTo: LngLat[], routed: Routed) =>
-      setEditing((ed) => ed && { ...ed, steps: edit.applyRoute(ed.steps, key, upTo, routed) });
+      setEditing((ed) => ed && { ...ed, steps: edit.applyRoute(ed.steps, key, upTo, routed, !!ed.dragFrom) });
     for (const s of steps) {
       const ask = edit.nextRoute(s);
       if (!ask) continue;
@@ -183,6 +185,22 @@ export function useTripEditor(openFile: string) {
     },
     [change, editing?.selected],
   );
+  /** Moves placed point `i` of the selected step while it is dragged; `done` when it is let go. */
+  const dragPoint = useCallback(
+    (i: number, at: LngLat, snapM: number, done: boolean) => {
+      const key = editing?.selected;
+      if (key == null) return;
+      setEditing((ed) => {
+        if (!ed) return ed;
+        const steps = edit.movePoint(ed.steps, key, i, at, snapM);
+        const from = ed.dragFrom ?? ed.steps;
+        if (!done) return { ...ed, steps, dragFrom: from };
+        const history = steps === from ? ed.history : [...ed.history, from];
+        return { ...ed, steps, history, dragFrom: undefined };
+      });
+    },
+    [editing?.selected],
+  );
   const deleteStep = useCallback((key: number) => change((steps) => edit.deleteStep(steps, key)), [change]);
   const undo = useCallback(() => {
     setEditing((ed) => {
@@ -225,6 +243,7 @@ export function useTripEditor(openFile: string) {
     addStep,
     addPoint,
     addStroke,
+    dragPoint,
     deleteStep,
     undo,
     select,

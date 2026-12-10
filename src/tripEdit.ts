@@ -115,12 +115,27 @@ export function addStep(steps: EditStep[], mode: Mode, key: number): EditStep[] 
 export function addPoint(steps: EditStep[], key: number, at: LngLat, snapM: number): EditStep[] {
   return steps.map((s) => {
     if (s.key !== key || !canPlace(s)) return s;
-    if (s.mode === "drive") {
-      const points = s.points.length < 2 ? [...s.points, at] : [s.points[0], at];
-      const meters = points.length === 2 ? haversine(points[0], points[1]) : 0;
-      return { ...s, points, path: points.length === 2 ? points : [], meters };
-    }
+    if (s.mode === "drive") return driveTo(s, s.points.length < 2 ? [...s.points, at] : [s.points[0], at]);
     return { ...s, points: [...s.points, at], snapM: Math.max(s.snapM, snapM) };
+  });
+}
+
+/** Drive `s` with `points`: a straight line once it has both ends. */
+function driveTo(s: EditStep, points: LngLat[]): EditStep {
+  const both = points.length === 2;
+  return { ...s, points, path: both ? points : [], meters: both ? haversine(points[0], points[1]) : 0 };
+}
+
+/**
+ * Moves placed point `i` of step `key` to `at`, snapping as far as
+ * `snapM` reaches at least: a walk waits for a new route, a drive
+ * redraws at once.
+ */
+export function movePoint(steps: EditStep[], key: number, i: number, at: LngLat, snapM: number): EditStep[] {
+  return steps.map((s) => {
+    if (s.key !== key || !canPlace(s) || i >= s.points.length) return s;
+    const points = s.points.map((p, j) => (j === i ? at : p));
+    return s.mode === "drive" ? driveTo(s, points) : { ...s, points, snapM: Math.max(s.snapM, snapM) };
   });
 }
 
@@ -180,11 +195,22 @@ function joinRun(s: EditStep, run: Routed): Routed {
   return { path, meters, freeRanges: free };
 }
 
-/** Puts a route reply on step `key`, unless the step no longer waits for the points it was asked for. */
-export function applyRoute(steps: EditStep[], key: number, upTo: LngLat[], routed: Routed): EditStep[] {
+/**
+ * Puts a route reply on step `key`, unless the step no longer waits for
+ * the points it was asked for. While a point is dragged, a reply for
+ * where it was a moment ago shows too: replies to a point that keeps
+ * moving would otherwise never show until it stops.
+ */
+export function applyRoute(
+  steps: EditStep[],
+  key: number,
+  upTo: LngLat[],
+  routed: Routed,
+  dragging = false,
+): EditStep[] {
   return steps.map((s) => {
     const ask = s.key === key ? nextRoute(s) : null;
-    if (!ask || ask.upTo !== upTo) return s;
+    if (!ask || (ask.upTo !== upTo && !(dragging && ask.kind === "route"))) return s;
     const line = ask.append ? joinRun(s, routed) : routed;
     const next: EditStep = { ...s, path: line.path, meters: line.meters, routedFor: upTo };
     if (line.freeRanges.length) next.freeRanges = line.freeRanges;
