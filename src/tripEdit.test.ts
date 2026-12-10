@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LngLat, Trip } from "./map/types";
 import {
+  addPin,
   addPoint,
   addStep,
   addStroke,
@@ -10,11 +11,15 @@ import {
   complete,
   deleteStep,
   fromTrip,
+  movePin,
   movePoint,
+  nextPinId,
   needsRoute,
   nextRoute,
   setNote,
+  setPinText,
   toTrip,
+  undoPins,
   undoTo,
   walkMeters,
   type EditStep,
@@ -231,6 +236,28 @@ describe("toTrip", () => {
     const reopened = fromTrip(saved);
     expect(reopened.every(complete)).toBe(true);
     expect(toTrip(trip, reopened)).toEqual(saved);
+  });
+});
+
+describe("pins", () => {
+  it("numbers new pins after the highest p-number, as M0 did", () => {
+    expect(nextPinId([])).toBe("p1");
+    const pins = addPin(addPin([], "p4", A), "fire-tower", B);
+    expect(nextPinId(pins)).toBe("p5");
+    expect(pins[0]).toEqual({ id: "p4", lngLat: A, label: "", note: "" });
+  });
+
+  it("moves and names one pin", () => {
+    const pins = addPin(addPin([], "p1", A), "p2", B);
+    expect(movePin(pins, "p2", C)[1].lngLat).toEqual(C);
+    expect(setPinText(pins, "p1", { label: "Fire Tower" })[0]).toMatchObject({ label: "Fire Tower", note: "" });
+  });
+
+  it("goes back to the earlier pins but keeps names typed since", () => {
+    const before = addPin([], "p1", A);
+    const moved = setPinText(movePin(before, "p1", C), "p1", { label: "Fire Tower", note: "看日落" });
+    expect(undoPins(before, moved)).toEqual([{ id: "p1", lngLat: A, label: "Fire Tower", note: "看日落" }]);
+    expect(undoPins(before, before)).toBe(before);
   });
 });
 

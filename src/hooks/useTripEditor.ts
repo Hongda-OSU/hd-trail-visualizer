@@ -1,25 +1,54 @@
-// The trip open in the editor: its steps and undo, walks routed through
-// Rust, and saving a second after the last change. A failed save keeps
-// the changes and tries again on the next one. Steps not yet complete are
-// not saved; `unsaved` says what leaving now would lose.
+// The trip open in the editor: its steps, pins and undo, walks routed
+// through Rust, and saving a second after the last change. A failed save
+// keeps the changes and tries again on the next one. Steps not yet
+// complete are not saved; `unsaved` says what leaving now would lose.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText } from "../api";
 import type { TripDrawing } from "../map/trip";
-import type { LngLat, Mode, Trip } from "../map/types";
+import type { LngLat, Mode, Pin, Trip } from "../map/types";
 import * as edit from "../tripEdit";
 import type { EditStep, Routed } from "../tripEdit";
 
 const SAVE_DELAY_MS = 1000;
 
+/** What undo goes back to. */
+interface Snapshot {
+  steps: EditStep[];
+  pins: Pin[];
+}
+
+/** What the map edits: a step, a pin, or a pin about to be placed. */
+type Selection = { kind: "step"; key: number } | { kind: "pin"; id: string } | { kind: "newPin" };
+
 interface Editing {
-  /** Everything but the steps; its own `steps` are the ones it was opened with. */
+  /** Everything but the steps, with the pins as they are now; its own `steps` are the ones it was opened with. */
   trip: Trip;
   steps: EditStep[];
-  /** Earlier `steps`, newest last. */
-  history: EditStep[][];
-  selected: number | null;
-  /** The steps from before a point began to be dragged; the drag goes into the history as one change. */
-  dragFrom?: EditStep[];
+  /** Earlier steps and pins, newest last. */
+  history: Snapshot[];
+  selection: Selection | null;
+  /** The steps and pins from before a point or pin began to be dragged; the drag goes into the history as one change. */
+  dragFrom?: Snapshot;
+}
+
+const snapshot = (ed: Editing): Snapshot => ({ steps: ed.steps, pins: ed.trip.pins });
+
+/** `ed` with `next` in place of its steps and pins. */
+const withSnapshot = (ed: Editing, next: Snapshot): Editing => ({
+  ...ed,
+  steps: next.steps,
+  trip: next.pins === ed.trip.pins ? ed.trip : { ...ed.trip, pins: next.pins },
+});
+
+/** `ed` selecting `wanted` if it is still there, else its last step. */
+function settle(ed: Editing, wanted: Selection | null): Editing {
+  const there =
+    !wanted ||
+    (wanted.kind === "step" && ed.steps.some((s) => s.key === wanted.key)) ||
+    (wanted.kind === "pin" && ed.trip.pins.some((p) => p.id === wanted.id)) ||
+    wanted.kind === "newPin";
+  const last = edit.last(ed.steps);
+  return { ...ed, selection: there ? wanted : last ? { kind: "step", key: last.key } : null };
 }
 
 export function useTripEditor(openFile: string) {
@@ -40,7 +69,8 @@ export function useTripEditor(openFile: string) {
       (trip) => {
         if (!live) return;
         const steps = edit.fromTrip(trip);
-        setEditing({ trip, steps, history: [], selected: edit.last(steps)?.key ?? null });
+        const last = edit.last(steps);
+        setEditing({ trip, steps, history: [], selection: last ? { kind: "step", key: last.key } : null });
         savedRef.current = JSON.stringify(edit.toTrip(trip, steps));
         setSavedJson(savedRef.current);
       },
@@ -152,66 +182,112 @@ export function useTripEditor(openFile: string) {
     return steps.every(edit.complete) && json === savedRef.current;
   }, [save]);
 
-  /** A change to the steps that undo can take back. */
-  const change = useCallback((f: (steps: EditStep[]) => EditStep[], selected?: number | null) => {
+  /** A change to the steps or pins that undo can take back; then selects `selection`, if given. */
+  const change = useCallback((f: (now: Snapshot) => Snapshot, selection?: Selection | null) => {
     setEditing((ed) => {
       if (!ed) return ed;
-      const steps = f(ed.steps);
-      if (steps === ed.steps) return ed;
-      const keep = selected === undefined ? ed.selected : selected;
-      const still = steps.some((s) => s.key === keep) ? keep : (edit.last(steps)?.key ?? null);
-      return { ...ed, steps, history: [...ed.history, ed.steps], selected: still };
+      const now = snapshot(ed);
+      const next = f(now);
+      if (next.steps === now.steps && next.pins === now.pins) return ed;
+      const changed = { ...withSnapshot(ed, next), history: [...ed.history, now] };
+      return settle(changed, selection === undefined ? ed.selection : selection);
     });
   }, []);
+  const changeSteps = useCallback(
+    (f: (steps: EditStep[]) => EditStep[], selection?: Selection) =>
+      change((now) => ({ ...now, steps: f(now.steps) }), selection),
+    [change],
+  );
+  const changePins = useCallback(
+    (f: (pins: Pin[]) => Pin[], selection?: Selection) => change((now) => ({ ...now, pins: f(now.pins) }), selection),
+    [change],
+  );
+  /** A point or pin moved while it is dragged; the whole drag is one change for undo once `done`. */
+  const drag = useCallback((f: (now: Snapshot) => Snapshot, done: boolean) => {
+    setEditing((ed) => {
+      if (!ed) return ed;
+      const now = snapshot(ed);
+      const from = ed.dragFrom ?? now;
+      const moved = withSnapshot(ed, f(now));
+      if (!done) return { ...moved, dragFrom: from };
+      const same = moved.steps === from.steps && moved.trip.pins === from.pins;
+      return { ...moved, history: same ? ed.history : [...ed.history, from], dragFrom: undefined };
+    });
+  }, []);
+
+  const selection = editing?.selection ?? null;
+  const stepKey = selection?.kind === "step" ? selection.key : null;
+  const pinId = selection?.kind === "pin" ? selection.id : null;
 
   const addStep = useCallback(
     (mode: Mode) => {
       const key = edit.newKey();
-      change((steps) => edit.addStep(steps, mode, key), key);
+      changeSteps((steps) => edit.addStep(steps, mode, key), { kind: "step", key });
     },
-    [change],
+    [changeSteps],
   );
   const addPoint = useCallback(
     (at: LngLat, snapM: number) => {
-      const key = editing?.selected;
-      if (key != null) change((steps) => edit.addPoint(steps, key, at, snapM));
+      if (stepKey != null) changeSteps((steps) => edit.addPoint(steps, stepKey, at, snapM));
     },
-    [change, editing?.selected],
+    [changeSteps, stepKey],
   );
   const addStroke = useCallback(
     (drawn: LngLat[], snapM: number) => {
-      const key = editing?.selected;
-      if (key != null) change((steps) => edit.addStroke(steps, key, drawn, snapM));
+      if (stepKey != null) changeSteps((steps) => edit.addStroke(steps, stepKey, drawn, snapM));
     },
-    [change, editing?.selected],
+    [changeSteps, stepKey],
   );
   /** Moves placed point `i` of the selected step while it is dragged; `done` when it is let go. */
   const dragPoint = useCallback(
     (i: number, at: LngLat, snapM: number, done: boolean) => {
-      const key = editing?.selected;
-      if (key == null) return;
-      setEditing((ed) => {
-        if (!ed) return ed;
-        const steps = edit.movePoint(ed.steps, key, i, at, snapM);
-        const from = ed.dragFrom ?? ed.steps;
-        if (!done) return { ...ed, steps, dragFrom: from };
-        const history = steps === from ? ed.history : [...ed.history, from];
-        return { ...ed, steps, history, dragFrom: undefined };
-      });
+      if (stepKey != null) drag((now) => ({ ...now, steps: edit.movePoint(now.steps, stepKey, i, at, snapM) }), done);
     },
-    [editing?.selected],
+    [drag, stepKey],
   );
-  const deleteStep = useCallback((key: number) => change((steps) => edit.deleteStep(steps, key)), [change]);
+  const deleteStep = useCallback((key: number) => changeSteps((steps) => edit.deleteStep(steps, key)), [changeSteps]);
+
+  /** The next click on the map places a pin. */
+  const startPin = useCallback(() => setEditing((ed) => ed && { ...ed, selection: { kind: "newPin" } }), []);
+  const pins = editing?.trip.pins;
+  const addPin = useCallback(
+    (at: LngLat) => {
+      if (!pins) return;
+      const id = edit.nextPinId(pins);
+      changePins((now) => edit.addPin(now, id, at), { kind: "pin", id });
+    },
+    [changePins, pins],
+  );
+  /** Moves the selected pin while it is dragged; `done` when it is let go. */
+  const dragPin = useCallback(
+    (at: LngLat, done: boolean) => {
+      if (pinId != null) drag((now) => ({ ...now, pins: edit.movePin(now.pins, pinId, at) }), done);
+    },
+    [drag, pinId],
+  );
+  const deletePin = useCallback((id: string) => changePins((now) => edit.deletePin(now, id)), [changePins]);
+  const setPinText = useCallback(
+    (id: string, text: Partial<Pick<Pin, "label" | "note">>) =>
+      setEditing((ed) => ed && withSnapshot(ed, { steps: ed.steps, pins: edit.setPinText(ed.trip.pins, id, text) })),
+    [],
+  );
+
   const undo = useCallback(() => {
     setEditing((ed) => {
       const previous = ed && edit.last(ed.history);
       if (!ed || !previous) return ed;
-      const steps = edit.undoTo(previous, ed.steps);
-      const selected = steps.some((s) => s.key === ed.selected) ? ed.selected : (edit.last(steps)?.key ?? null);
-      return { ...ed, steps, history: ed.history.slice(0, -1), selected };
+      const back = { steps: edit.undoTo(previous.steps, ed.steps), pins: edit.undoPins(previous.pins, ed.trip.pins) };
+      return settle({ ...withSnapshot(ed, back), history: ed.history.slice(0, -1) }, ed.selection);
     });
   }, []);
-  const select = useCallback((key: number) => setEditing((ed) => ed && { ...ed, selected: key }), []);
+  const select = useCallback(
+    (key: number) => setEditing((ed) => ed && { ...ed, selection: { kind: "step", key } }),
+    [],
+  );
+  const selectPin = useCallback(
+    (id: string) => setEditing((ed) => ed && { ...ed, selection: { kind: "pin", id } }),
+    [],
+  );
   const setNote = useCallback(
     (key: number, note: string) => setEditing((ed) => ed && { ...ed, steps: edit.setNote(ed.steps, key, note) }),
     [],
@@ -233,7 +309,11 @@ export function useTripEditor(openFile: string) {
     loadError,
     trip: editing?.trip ?? null,
     steps: steps ?? [],
-    selected: editing?.selected ?? null,
+    pins: pins ?? [],
+    /** The selected step's key. */
+    selected: stepKey,
+    selectedPin: pinId,
+    placingPin: selection?.kind === "newPin",
     drawing,
     canUndo: !!editing?.history.length,
     saving: saving || dirty || routing,
@@ -245,8 +325,14 @@ export function useTripEditor(openFile: string) {
     addStroke,
     dragPoint,
     deleteStep,
+    startPin,
+    addPin,
+    dragPin,
+    deletePin,
+    setPinText,
     undo,
     select,
+    selectPin,
     setNote,
     setTitle,
     setDate,

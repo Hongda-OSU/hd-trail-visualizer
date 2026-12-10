@@ -2,7 +2,7 @@
 // undo can keep old arrays as they were. Nothing here calls Rust: the
 // editor asks what nextRoute says and applies the reply with applyRoute.
 import { haversine } from "./map/geometry";
-import type { LngLat, Mode, Step, Trip } from "./map/types";
+import type { LngLat, Mode, Pin, Step, Trip } from "./map/types";
 
 /** A step as the editor holds it; `key`, `snapM` and `routedFor` are never saved. */
 export interface EditStep extends Step {
@@ -246,6 +246,38 @@ function saved(s: EditStep): Step {
 /** The trip as it is saved: complete steps only, without editor fields. */
 export function toTrip(trip: Trip, steps: EditStep[]): Trip {
   return { ...trip, steps: steps.filter(complete).map(saved) };
+}
+
+/** The next free pin id: p1, p2, and so on, as in M0's files. */
+export function nextPinId(pins: Pin[]): string {
+  const n = pins.reduce((max, p) => Math.max(max, Number(/^p(\d+)$/.exec(p.id)?.[1] ?? 0)), 0);
+  return `p${n + 1}`;
+}
+
+export function addPin(pins: Pin[], id: string, at: LngLat): Pin[] {
+  return [...pins, { id, lngLat: at, label: "", note: "" }];
+}
+
+export function movePin(pins: Pin[], id: string, at: LngLat): Pin[] {
+  return pins.map((p) => (p.id === id ? { ...p, lngLat: at } : p));
+}
+
+export function deletePin(pins: Pin[], id: string): Pin[] {
+  return pins.filter((p) => p.id !== id);
+}
+
+export function setPinText(pins: Pin[], id: string, text: Partial<Pick<Pin, "label" | "note">>): Pin[] {
+  return pins.map((p) => (p.id === id ? { ...p, ...text } : p));
+}
+
+/** Pins as they were before the last change, keeping names and notes as they are now, as undoTo does for notes. */
+export function undoPins(previous: Pin[], current: Pin[]): Pin[] {
+  if (previous === current) return current;
+  const now = new Map(current.map((p) => [p.id, p]));
+  return previous.map((p) => {
+    const text = now.get(p.id);
+    return text ? { ...p, label: text.label, note: text.note } : p;
+  });
 }
 
 /** Walking distance of the steps that are drawn. */

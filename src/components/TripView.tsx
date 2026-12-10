@@ -1,14 +1,14 @@
-// A trip over its park's map, open for editing: click the map to place
-// points, add and delete steps, write notes, undo. It saves itself, and
-// asks first when going back, closing the window or quitting would lose
-// something.
+// A trip over its park's map, open for editing: trace walks or place
+// points, drag them, add and delete steps and pins, write notes, undo.
+// It saves itself, and asks first when going back, closing the window
+// or quitting would lose something.
 import { useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { api, day, errorText, osmIdOf } from "../api";
 import type { Parks } from "../hooks/useParks";
 import { useTripEditor } from "../hooks/useTripEditor";
 import { crayon } from "../map/styles";
-import type { Park } from "../map/types";
+import type { LngLat, Park, Pin } from "../map/types";
 import { canPlace, canTrace, drawable } from "../tripEdit";
 import { Button, Dialog, Icon, ui } from "../ui";
 import { DownloadStatus } from "./DownloadStatus";
@@ -23,6 +23,9 @@ const styles = stylex.create({
   status: { alignSelf: "stretch" },
   lost: { margin: 0, lineHeight: 1.5 },
 });
+
+/** How long pins must stay as they are before the map draws them again, so typing a name redraws once. */
+const PIN_REDRAW_MS = 300;
 
 export function TripView({ file, parks, onBack }: { file: string; parks: Parks; onBack: () => void }) {
   const editor = useTripEditor(file);
@@ -68,10 +71,16 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
   // starts, which would grab its first point instead.
   const current = steps.find((s) => s.key === editor.selected);
   const movable = current && canPlace(current) && !canTrace(current) ? current : undefined;
-  const handles = useMemo<Handle[]>(
-    () => movable?.points.map((at) => ({ at, color: crayon[movable.mode].stroke })) ?? [],
-    [movable],
-  );
+  const pin = editor.pins.find((p) => p.id === editor.selectedPin);
+  const handles = useMemo<Handle[]>(() => {
+    if (pin) return [{ at: pin.lngLat, color: crayon.ink }];
+    return movable?.points.map((at) => ({ at, color: crayon[movable.mode].stroke })) ?? [];
+  }, [movable, pin]);
+  const { dragPoint, dragPin } = editor;
+  const onDragHandle = useMemo(() => {
+    if (pin) return (_: number, at: LngLat, _snapM: number, done: boolean) => dragPin(at, done);
+    return movable && dragPoint;
+  }, [movable, pin, dragPoint, dragPin]);
   // Other steps without a line yet show their placed points as dots; the
   // map shows a stroke itself until its line is drawn.
   const marks = useMemo<Mark[]>(
@@ -80,6 +89,18 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
         .filter((s) => !drawable(s) && s.input === "points" && s !== movable)
         .flatMap((s) => s.points.map((at) => ({ at, color: crayon[s.mode].stroke }))),
     [steps, movable],
+  );
+
+  // The map draws pins a moment after they change; a dragged pin's ring
+  // follows the pointer meanwhile.
+  const [drawnPins, setDrawnPins] = useState<Pin[] | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setDrawnPins(editor.pins), PIN_REDRAW_MS);
+    return () => clearTimeout(timer);
+  }, [editor.pins]);
+  const drawing = useMemo(
+    () => editor.drawing && { ...editor.drawing, pins: drawnPins ?? editor.pins },
+    [editor.drawing, drawnPins, editor.pins],
   );
 
   const back = async () => {
@@ -159,12 +180,12 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
             <div {...stylex.props(styles.map)}>
               <MapCanvas
                 park={park}
-                trip={editor.drawing ?? undefined}
+                trip={drawing ?? undefined}
                 marks={marks}
-                onPick={current && canPlace(current) ? editor.addPoint : undefined}
+                onPick={editor.placingPin ? editor.addPin : current && canPlace(current) ? editor.addPoint : undefined}
                 onStroke={current && canTrace(current) ? editor.addStroke : undefined}
                 handles={handles}
-                onDragHandle={movable && editor.dragPoint}
+                onDragHandle={onDragHandle}
               />
             </div>
             <StepList editor={editor} />

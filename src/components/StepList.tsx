@@ -1,6 +1,6 @@
 // The editor's side panel: title and date, the steps with their
-// numbers, distances and notes, buttons to add a step, and whether the
-// trip is saved.
+// numbers, distances and notes, the pins with their names and notes,
+// buttons to add either, and whether the trip is saved.
 import { useEffect, useRef } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { km } from "../api";
@@ -38,6 +38,15 @@ const styles = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: colors.border,
   },
+  scroll: {
+    flexGrow: "1",
+    flexShrink: "1",
+    flexBasis: "auto",
+    minHeight: 0,
+    overflowY: "auto",
+    display: "flex",
+    flexDirection: "column",
+  },
   h2: { margin: 0, fontSize: 15, fontWeight: 600 },
   total: { fontWeight: 600, color: colors.accentText },
   hint: { paddingInline: 16, paddingBottom: 8 },
@@ -49,9 +58,6 @@ const styles = stylex.create({
     display: "flex",
     flexDirection: "column",
     gap: 2,
-    overflowY: "auto",
-    minHeight: 0,
-    flexShrink: "1",
   },
   row: {
     display: "flex",
@@ -81,6 +87,7 @@ const styles = stylex.create({
   walk: { backgroundColor: colors.accent, color: colors.onAccent },
   drive: { borderStyle: "dashed", borderColor: colors.drive, color: colors.drive },
   pending: { borderStyle: "dashed", borderColor: colors.muted, backgroundColor: "transparent" },
+  pinDot: { width: 12, height: 12, borderRadius: "50%", backgroundColor: colors.text },
   body: {
     flexGrow: "1",
     flexShrink: "1",
@@ -103,9 +110,9 @@ const styles = stylex.create({
     outline: "none",
     backgroundColor: "transparent",
   },
+  name: { fontWeight: 600 },
   add: { display: "flex", gap: 8, paddingBlock: 10, paddingInline: 16 },
   status: {
-    marginTop: "auto",
     paddingBlock: 10,
     paddingInline: 16,
     borderTopWidth: 1,
@@ -124,8 +131,10 @@ function stepText(s: EditStep): string {
   return `步行 · 在地图上描线，或点${s.points.length ? "下一个地方" : "起点"}`;
 }
 
-/** How to draw the selected step, numbered `n` if it has a line. */
-function hint(s: EditStep | undefined, n: number | null): string {
+/** How to draw the selected step, numbered `n` if it has a line, or what to do with a pin. */
+function hint(editor: TripEditor, s: EditStep | undefined, n: number | null): string {
+  if (editor.placingPin) return "在地图上点一下，放一个打点。";
+  if (editor.selectedPin) return "拖动地图上的圆点可以移动这个打点。";
   if (!s) return "点下面的「+ 步行」或「+ 开车」开始画。";
   const which = n ? `第 ${n} 段` : "新的一段";
   const pan = "按住空格可以拖动地图。";
@@ -136,10 +145,18 @@ function hint(s: EditStep | undefined, n: number | null): string {
 }
 
 export function StepList({ editor }: { editor: TripEditor }) {
-  const { trip, steps, selected } = editor;
-  // A step just added is selected; keep it in view when the list scrolls.
+  const { trip, steps, pins, selected, selectedPin } = editor;
+  // A step or pin just added is selected; keep it in view when the panel scrolls.
   const selectedRow = useRef<HTMLLIElement>(null);
-  useEffect(() => selectedRow.current?.scrollIntoView({ block: "nearest" }), [selected, steps.length]);
+  useEffect(
+    () => selectedRow.current?.scrollIntoView({ block: "nearest" }),
+    [selected, selectedPin, steps.length, pins.length],
+  );
+  // A pin just placed has no name yet: type it.
+  const pinName = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (pinName.current && !pinName.current.value) pinName.current.focus();
+  }, [selectedPin]);
   if (!trip) return null;
   // Numbers follow the map, which numbers the steps that have a line.
   let n = 0;
@@ -175,60 +192,114 @@ export function StepList({ editor }: { editor: TripEditor }) {
         </label>
       </div>
 
-      <div {...stylex.props(styles.head)}>
-        <h2 {...stylex.props(styles.h2)}>路线 · {n} 段</h2>
-        <span {...stylex.props(styles.total)}>步行 {km(walkMeters(steps))}</span>
-      </div>
-      <p {...stylex.props(ui.note, styles.hint)}>{hint(steps[at], numbers[at])}</p>
+      <div {...stylex.props(styles.scroll)}>
+        <div {...stylex.props(styles.head)}>
+          <h2 {...stylex.props(styles.h2)}>路线 · {n} 段</h2>
+          <span {...stylex.props(styles.total)}>步行 {km(walkMeters(steps))}</span>
+        </div>
+        <p {...stylex.props(ui.note, styles.hint)}>{hint(editor, steps[at], numbers[at])}</p>
 
-      <ol {...stylex.props(styles.list)}>
-        {steps.map((s, i) => (
-          <li
-            key={s.key}
-            ref={s.key === selected ? selectedRow : undefined}
-            onClick={() => editor.select(s.key)}
-            onFocus={() => editor.select(s.key)}
-            {...stylex.props(styles.row, s.key === selected && styles.selected)}
-          >
-            <span
-              aria-label={numbers[i] ? `第 ${numbers[i]} 段` : "还没画好的一段"}
-              {...stylex.props(styles.badge, numbers[i] ? styles[s.mode] : styles.pending)}
+        <ol {...stylex.props(styles.list)}>
+          {steps.map((s, i) => (
+            <li
+              key={s.key}
+              ref={s.key === selected ? selectedRow : undefined}
+              onClick={() => editor.select(s.key)}
+              onFocus={() => editor.select(s.key)}
+              {...stylex.props(styles.row, s.key === selected && styles.selected)}
             >
-              {numbers[i]}
-            </span>
-            <div {...stylex.props(styles.body)}>
-              <span {...stylex.props(styles.what)}>{stepText(s)}</span>
-              <input
-                value={s.note ?? ""}
-                placeholder="写一句备注"
-                aria-label="备注"
-                onChange={(e) => editor.setNote(s.key, e.target.value)}
-                {...stylex.props(styles.control, styles.note)}
-              />
-            </div>
-            <Button
-              variant="ghost"
-              aria-label={numbers[i] ? `删掉第 ${numbers[i]} 段` : "删掉这一段"}
-              onClick={(e) => {
-                e.stopPropagation();
-                editor.deleteStep(s.key);
-              }}
-            >
-              <Icon name="close" />
-            </Button>
-          </li>
-        ))}
-      </ol>
+              <span
+                aria-label={numbers[i] ? `第 ${numbers[i]} 段` : "还没画好的一段"}
+                {...stylex.props(styles.badge, numbers[i] ? styles[s.mode] : styles.pending)}
+              >
+                {numbers[i]}
+              </span>
+              <div {...stylex.props(styles.body)}>
+                <span {...stylex.props(styles.what)}>{stepText(s)}</span>
+                <input
+                  value={s.note ?? ""}
+                  placeholder="写一句备注"
+                  aria-label="备注"
+                  onChange={(e) => editor.setNote(s.key, e.target.value)}
+                  {...stylex.props(styles.control, styles.note)}
+                />
+              </div>
+              <Button
+                variant="ghost"
+                aria-label={numbers[i] ? `删掉第 ${numbers[i]} 段` : "删掉这一段"}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  editor.deleteStep(s.key);
+                }}
+              >
+                <Icon name="close" />
+              </Button>
+            </li>
+          ))}
+        </ol>
 
-      <div {...stylex.props(styles.add)}>
-        <Button onClick={() => editor.addStep("walk")}>
-          <Icon name="plus" />
-          步行
-        </Button>
-        <Button onClick={() => editor.addStep("drive")}>
-          <Icon name="plus" />
-          开车
-        </Button>
+        <div {...stylex.props(styles.add)}>
+          <Button onClick={() => editor.addStep("walk")}>
+            <Icon name="plus" />
+            步行
+          </Button>
+          <Button onClick={() => editor.addStep("drive")}>
+            <Icon name="plus" />
+            开车
+          </Button>
+        </div>
+
+        <div {...stylex.props(styles.head)}>
+          <h2 {...stylex.props(styles.h2)}>打点 · {pins.length}</h2>
+        </div>
+        <ol {...stylex.props(styles.list)}>
+          {pins.map((p) => (
+            <li
+              key={p.id}
+              ref={p.id === selectedPin ? selectedRow : undefined}
+              onClick={() => editor.selectPin(p.id)}
+              onFocus={() => editor.selectPin(p.id)}
+              {...stylex.props(styles.row, p.id === selectedPin && styles.selected)}
+            >
+              <span aria-hidden {...stylex.props(styles.badge)}>
+                <span {...stylex.props(styles.pinDot)} />
+              </span>
+              <div {...stylex.props(styles.body)}>
+                <input
+                  ref={p.id === selectedPin ? pinName : undefined}
+                  value={p.label}
+                  placeholder="地点名字"
+                  aria-label="打点名字"
+                  onChange={(e) => editor.setPinText(p.id, { label: e.target.value })}
+                  {...stylex.props(styles.control, styles.note, styles.name)}
+                />
+                <input
+                  value={p.note}
+                  placeholder="写一句备注"
+                  aria-label="打点备注"
+                  onChange={(e) => editor.setPinText(p.id, { note: e.target.value })}
+                  {...stylex.props(styles.control, styles.note)}
+                />
+              </div>
+              <Button
+                variant="ghost"
+                aria-label={p.label ? `删掉打点「${p.label}」` : "删掉这个打点"}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  editor.deletePin(p.id);
+                }}
+              >
+                <Icon name="close" />
+              </Button>
+            </li>
+          ))}
+        </ol>
+        <div {...stylex.props(styles.add)}>
+          <Button variant={editor.placingPin ? "accent" : "default"} onClick={editor.startPin}>
+            <Icon name="plus" />
+            打点
+          </Button>
+        </div>
       </div>
 
       <div {...stylex.props(styles.status)}>{status}</div>
