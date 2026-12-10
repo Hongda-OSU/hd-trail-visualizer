@@ -21,7 +21,8 @@ Personal macOS app that draws hiking and driving trips on a hand-drawn OpenStree
 - `src/map/` must not import React or Tauri or touch the DOM; the exports and the travel-guide site reuse it.
 - Rendering is deterministic: rough.js seeds count from 1, numbers have at most two decimals.
 - Every map view and export shows "© OpenStreetMap contributors".
-- Never commit park files (ODbL-derived) or trips (location data).
+- Never commit park files (ODbL-derived), trips or GPX tracks (location data).
+- Delete any trip you create to test the app, with the app quit.
 - Rust error strings reach the user as-is; write them in Chinese.
 - Style with StyleX and `src/tokens.stylex.ts`. `src/ui/` knows nothing about parks or trips.
 - Ask before adding a dependency or changing the park or trip file format.
@@ -32,6 +33,8 @@ Personal macOS app that draws hiking and driving trips on a hand-drawn OpenStree
 
 - StyleX rejects multi-value shorthands such as `flex: "1 1 auto"`; `eslint --fix` splits most of them.
 - Dev and installed apps share the data folder; never run both.
+- Hot reload of `MapCanvas.tsx` refits the map and can drop its Space listener; restart `pnpm tauri dev` before testing map input.
+- When nothing is traced, d3-zoom takes the map's mousedown and stops it, so React's `onMouseDown` never runs; clicks still arrive.
 
 ## Read these only when relevant
 
