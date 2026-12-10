@@ -1,6 +1,7 @@
 // Typed wrappers around the Rust commands in src-tauri/src/lib.rs.
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { BBox, Park, Trip } from "./map/types";
+import type { BBox, LngLat, Park, Trip } from "./map/types";
+import type { Routed } from "./tripEdit";
 
 export interface Candidate {
   osmId: string;
@@ -60,6 +61,11 @@ export const api = {
   listTrips: () => invoke<TripEntry[]>("list_trips"),
   loadTrip: (file: string) => invoke<Trip>("load_trip", { file }),
   createTrip: (parkId: string, date: string, title: string) => invoke<TripFile>("create_trip", { parkId, date, title }),
+  /** Saves `trip`, read from `file`; the file it is in now comes back, renamed if its date changed. */
+  saveTrip: (file: string, trip: Trip) => invoke<TripFile>("save_trip", { file, trip }),
+  /** Joins placed points along the park's trails; points farther than `snapMeters` from a trail stay put. */
+  route: (parkId: string, points: LngLat[], snapMeters: number) =>
+    invoke<Routed>("route", { parkId, points, snapMeters }),
 };
 
 /** A park id back to its OSM id: `way-280173685` → `way/280173685`. */

@@ -1,0 +1,230 @@
+// The editor's side panel: title and date, the steps with their
+// numbers, distances and notes, buttons to add a step, and whether the
+// trip is saved.
+import { useEffect, useRef } from "react";
+import * as stylex from "@stylexjs/stylex";
+import { km } from "../api";
+import type { TripEditor } from "../hooks/useTripEditor";
+import { drawable, needsRoute, walkMeters, type EditStep } from "../tripEdit";
+import { Button, Icon, ui } from "../ui";
+import { colors } from "../tokens.stylex";
+
+const styles = stylex.create({
+  root: {
+    flexGrow: "0",
+    flexShrink: "0",
+    flexBasis: "320px",
+    display: "flex",
+    flexDirection: "column",
+    minHeight: 0,
+    backgroundColor: colors.bar,
+    borderLeftWidth: 1,
+    borderLeftStyle: "solid",
+    borderLeftColor: colors.border,
+  },
+  meta: { display: "flex", flexDirection: "column", gap: 10, padding: 16 },
+  field: { display: "flex", flexDirection: "column", gap: 4 },
+  label: { fontSize: 12, fontWeight: 600, color: colors.muted },
+  control: { fontFamily: "inherit", fontSize: "inherit", color: "inherit" },
+  head: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "baseline",
+    gap: 8,
+    paddingTop: 8,
+    paddingBottom: 6,
+    paddingInline: 16,
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.border,
+  },
+  h2: { margin: 0, fontSize: 15, fontWeight: 600 },
+  total: { fontWeight: 600, color: colors.accentText },
+  hint: { paddingInline: 16, paddingBottom: 8 },
+  list: {
+    listStyle: "none",
+    margin: 0,
+    paddingBlock: 0,
+    paddingInline: 8,
+    display: "flex",
+    flexDirection: "column",
+    gap: 2,
+    overflowY: "auto",
+    minHeight: 0,
+    flexShrink: "1",
+  },
+  row: {
+    display: "flex",
+    gap: 10,
+    alignItems: "flex-start",
+    paddingBlock: 8,
+    paddingInline: 8,
+    borderRadius: 10,
+    cursor: "pointer",
+    backgroundColor: { default: "transparent", ":hover": colors.hover },
+  },
+  selected: { backgroundColor: { default: colors.accentSoft, ":hover": colors.accentSoft } },
+  badge: {
+    flexShrink: "0",
+    width: 28,
+    height: 28,
+    borderRadius: "50%",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontWeight: 700,
+    fontSize: 13,
+    borderWidth: 2,
+    borderStyle: "solid",
+    borderColor: "transparent",
+  },
+  walk: { backgroundColor: colors.accent, color: colors.onAccent },
+  drive: { borderStyle: "dashed", borderColor: colors.drive, color: colors.drive },
+  pending: { borderStyle: "dashed", borderColor: colors.muted, backgroundColor: "transparent" },
+  body: {
+    flexGrow: "1",
+    flexShrink: "1",
+    flexBasis: "auto",
+    minWidth: 0,
+    display: "flex",
+    flexDirection: "column",
+    gap: 2,
+  },
+  what: { fontSize: 12, color: colors.muted, paddingTop: 5 },
+  note: {
+    minWidth: 0,
+    marginLeft: -6,
+    paddingBlock: 4,
+    paddingInline: 6,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: { default: "transparent", ":hover": colors.border, ":focus": colors.accentText },
+    borderRadius: 6,
+    outline: "none",
+    backgroundColor: "transparent",
+  },
+  add: { display: "flex", gap: 8, paddingBlock: 10, paddingInline: 16 },
+  status: {
+    marginTop: "auto",
+    paddingBlock: 10,
+    paddingInline: 16,
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.border,
+  },
+});
+
+const MODE = { walk: "步行", drive: "开车" };
+
+/** What a step still needs, or its distance once it has a line. */
+function stepText(s: EditStep): string {
+  if (needsRoute(s)) return `${MODE[s.mode]} · 正在连线…`;
+  if (drawable(s)) return `${MODE[s.mode]} · ${km(s.meters)}`;
+  if (s.mode === "drive") return `开车 · 在地图上点${s.points.length ? "终点" : "起点"}`;
+  return `步行 · 在地图上点${s.points.length ? "下一个地方" : "起点"}`;
+}
+
+export function StepList({ editor }: { editor: TripEditor }) {
+  const { trip, steps, selected } = editor;
+  // A step just added is selected; keep it in view when the list scrolls.
+  const selectedRow = useRef<HTMLLIElement>(null);
+  useEffect(() => selectedRow.current?.scrollIntoView({ block: "nearest" }), [selected, steps.length]);
+  if (!trip) return null;
+  // Numbers follow the map, which numbers the steps that have a line.
+  let n = 0;
+  const numbers = steps.map((s) => (drawable(s) ? ++n : null));
+  const at = steps.findIndex((s) => s.key === selected);
+
+  let status;
+  if (editor.routeError) status = <p {...stylex.props(ui.error)}>连线失败：{editor.routeError}</p>;
+  else if (editor.saveError)
+    status = <p {...stylex.props(ui.error)}>没保存上：{editor.saveError}。改动还在，下次改动时会再存。</p>;
+  else if (editor.saving) status = <p {...stylex.props(ui.note)}>正在保存…</p>;
+  else status = <p {...stylex.props(ui.note)}>已自动保存 · {editor.file}</p>;
+
+  return (
+    <aside aria-label="出行" {...stylex.props(styles.root)}>
+      <div {...stylex.props(styles.meta)}>
+        <label {...stylex.props(styles.field)}>
+          <span {...stylex.props(styles.label)}>标题</span>
+          <input
+            value={trip.title}
+            onChange={(e) => editor.setTitle(e.target.value)}
+            {...stylex.props(ui.textInput, styles.control)}
+          />
+        </label>
+        <label {...stylex.props(styles.field)}>
+          <span {...stylex.props(styles.label)}>日期</span>
+          <input
+            type="date"
+            value={trip.date}
+            onChange={(e) => editor.setDate(e.target.value)}
+            {...stylex.props(ui.textInput, styles.control)}
+          />
+        </label>
+      </div>
+
+      <div {...stylex.props(styles.head)}>
+        <h2 {...stylex.props(styles.h2)}>路线 · {n} 段</h2>
+        <span {...stylex.props(styles.total)}>步行 {km(walkMeters(steps))}</span>
+      </div>
+      <p {...stylex.props(ui.note, styles.hint)}>
+        {at < 0
+          ? "点下面的「+ 步行」或「+ 开车」开始画。"
+          : `在地图上点一下，给${numbers[at] ? `第 ${numbers[at]} 段` : "新的一段"}加一个点。`}
+      </p>
+
+      <ol {...stylex.props(styles.list)}>
+        {steps.map((s, i) => (
+          <li
+            key={s.key}
+            ref={s.key === selected ? selectedRow : undefined}
+            onClick={() => editor.select(s.key)}
+            onFocus={() => editor.select(s.key)}
+            {...stylex.props(styles.row, s.key === selected && styles.selected)}
+          >
+            <span
+              aria-label={numbers[i] ? `第 ${numbers[i]} 段` : "还没画好的一段"}
+              {...stylex.props(styles.badge, numbers[i] ? styles[s.mode] : styles.pending)}
+            >
+              {numbers[i]}
+            </span>
+            <div {...stylex.props(styles.body)}>
+              <span {...stylex.props(styles.what)}>{stepText(s)}</span>
+              <input
+                value={s.note ?? ""}
+                placeholder="写一句备注"
+                aria-label="备注"
+                onChange={(e) => editor.setNote(s.key, e.target.value)}
+                {...stylex.props(styles.control, styles.note)}
+              />
+            </div>
+            <Button
+              variant="ghost"
+              aria-label={numbers[i] ? `删掉第 ${numbers[i]} 段` : "删掉这一段"}
+              onClick={(e) => {
+                e.stopPropagation();
+                editor.deleteStep(s.key);
+              }}
+            >
+              <Icon name="close" />
+            </Button>
+          </li>
+        ))}
+      </ol>
+
+      <div {...stylex.props(styles.add)}>
+        <Button onClick={() => editor.addStep("walk")}>
+          <Icon name="plus" />
+          步行
+        </Button>
+        <Button onClick={() => editor.addStep("drive")}>
+          <Icon name="plus" />
+          开车
+        </Button>
+      </div>
+
+      <div {...stylex.props(styles.status)}>{status}</div>
+    </aside>
+  );
+}

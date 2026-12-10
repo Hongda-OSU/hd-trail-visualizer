@@ -1,6 +1,7 @@
 // The hand-drawn map, with a trip over it if one is given, and zoom
-// and pan. Trackpad: pinch zooms, two fingers pan. Mouse: drag pans.
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+// and pan. Trackpad: pinch zooms, two fingers pan. Mouse: drag pans;
+// a click without a drag places a point when `onPick` is given.
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { select } from "d3-selection";
 import { zoom, zoomIdentity, zoomTransform, type D3ZoomEvent, type ZoomBehavior } from "d3-zoom";
@@ -8,13 +9,18 @@ import { renderBaseMap, trailName } from "../map/basemap";
 import { TrailIndex } from "../map/hit";
 import { expandBBox, makeProjection } from "../map/projection";
 import { crayon } from "../map/styles";
-import type { Park, Trip } from "../map/types";
+import type { TripDrawing } from "../map/trip";
+import type { LngLat, Park } from "../map/types";
 import { Icon } from "../ui";
 import { colors, shadows } from "../tokens.stylex";
 
 const DOWNLOAD_MARGIN_M = 500;
 const HOVER_PX = 8;
 const MAX_ZOOM = 4;
+/** A placed point snaps to trails this many pixels away on screen. */
+const PICK_PX = 25;
+/** A press that moves less than this is still a click. */
+const CLICK_PX = 4;
 
 /** How long zooming must stop before the map is redrawn, so a run of clicks redraws once. */
 const REDRAW_DELAY_MS = 150;
@@ -28,6 +34,22 @@ function drawZoom(k: number): number {
   return Math.min(MAX_ZOOM, 2 ** (Math.round(Math.log2(k) * 2) / 2));
 }
 
+/** Whether two trips draw the same, with each line compared by identity. */
+function sameDrawing(a: TripDrawing | undefined, b: TripDrawing | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.pins !== b.pins || a.steps.length !== b.steps.length) return false;
+  return a.steps.every((s, i) => {
+    const t = b.steps[i];
+    return s.mode === t.mode && s.path === t.path && s.freeRanges === t.freeRanges;
+  });
+}
+
+/** A dot drawn over the map, the same size on screen at any zoom. */
+export interface Mark {
+  at: LngLat;
+  color: string;
+}
+
 const styles = stylex.create({
   root: {
     position: "relative",
@@ -39,6 +61,7 @@ const styles = stylex.create({
     backgroundColor: colors.paper,
   },
   svg: { display: "block", width: "100%", height: "100%", cursor: "grab" },
+  picking: { cursor: "crosshair" },
   tip: {
     position: "absolute",
     pointerEvents: "none",
@@ -84,12 +107,26 @@ interface Hover {
   y: number;
 }
 
-export function MapCanvas({ park, trip }: { park: Park; trip?: Trip }) {
+export function MapCanvas({
+  park,
+  trip,
+  marks = [],
+  onPick,
+}: {
+  park: Park;
+  trip?: TripDrawing;
+  marks?: Mark[];
+  /** Called with where a click landed and how far, in metres, it may snap. */
+  onPick?: (at: LngLat, snapM: number) => void;
+}) {
   const svgRef = useRef<SVGSVGElement>(null);
   const viewRef = useRef<SVGGElement>(null);
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const [hover, setHover] = useState<Hover | null>(null);
   const [drawing, setDrawing] = useState<{ zoom: number; svg: string } | null>(null);
+  const tripRef = useRef(trip);
+  // The drawings of `trip` at each zoom drawn so far.
+  const drawn = useRef<{ trip?: TripDrawing; byZoom: Map<number, string> }>({ byZoom: new Map() });
 
   const frame = useMemo(() => expandBBox(park.bbox, DOWNLOAD_MARGIN_M), [park]);
   // Zoom 1's pixels: the zoom transform, hit testing and the hover line
@@ -109,25 +146,31 @@ export function MapCanvas({ park, trip }: { park: Park; trip?: Trip }) {
     return { fitK, t };
   };
 
+  const drawAt = useCallback(
+    (k: number) => {
+      const z = drawZoom(k);
+      const { byZoom } = drawn.current;
+      let markup = byZoom.get(z);
+      if (markup === undefined) {
+        markup = renderBaseMap(park, frame, crayon, { zoom: z, trip: tripRef.current }).svg;
+        byZoom.set(z, markup);
+      }
+      setDrawing((d) => (d?.zoom === z && d.svg === markup ? d : { zoom: z, svg: markup }));
+    },
+    [park, frame],
+  );
+
   // Fits and draws before the first paint; with useEffect the map showed
   // for one frame unscaled in the top-left corner, then jumped.
   useLayoutEffect(() => {
     const svgEl = svgRef.current!;
     const svg = select(svgEl);
-    const drawings = new Map<number, string>();
-    const drawAt = (k: number) => {
-      const z = drawZoom(k);
-      let markup = drawings.get(z);
-      if (markup === undefined) {
-        markup = renderBaseMap(park, frame, crayon, { zoom: z, trip }).svg;
-        drawings.set(z, markup);
-      }
-      setDrawing((d) => (d?.zoom === z && d.svg === markup ? d : { zoom: z, svg: markup }));
-    };
+    drawn.current = { trip: tripRef.current, byZoom: new Map() };
     let redraw = 0;
     const { fitK, t } = fit();
     const behavior = zoom<SVGSVGElement, unknown>()
       .scaleExtent([fitK * 0.8, MAX_ZOOM])
+      .clickDistance(CLICK_PX)
       // Wheel events zoom only when pinching (ctrlKey); scrolling pans below.
       .filter((e: Event) => (e.type === "wheel" ? (e as WheelEvent).ctrlKey : !(e as MouseEvent).button))
       .on("zoom", (e: D3ZoomEvent<SVGSVGElement, unknown>) => {
@@ -157,13 +200,28 @@ export function MapCanvas({ park, trip }: { park: Park; trip?: Trip }) {
     };
     // `fit` reads only refs and `proj`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [park, frame, proj, trip]);
+  }, [park, frame, proj, drawAt]);
+
+  // An edited trip redraws where the map is now, without refitting it.
+  useLayoutEffect(() => {
+    tripRef.current = trip;
+    if (sameDrawing(drawn.current.trip, trip)) return;
+    drawn.current = { trip, byZoom: new Map() };
+    drawAt(zoomTransform(svgRef.current!).k);
+  }, [trip, drawAt]);
 
   const zoomBy = (factor: number) => {
     if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.scaleBy, factor);
   };
   const reset = () => {
     if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.transform, fit().t);
+  };
+
+  const onClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!onPick) return;
+    const rect = svgRef.current!.getBoundingClientRect();
+    const t = zoomTransform(svgRef.current!);
+    onPick(proj.invert(t.invert([e.clientX - rect.left, e.clientY - rect.top])), PICK_PX / (proj.pxPerM * t.k));
   };
 
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -179,11 +237,12 @@ export function MapCanvas({ park, trip }: { park: Park; trip?: Trip }) {
     <div {...stylex.props(styles.root)}>
       <svg
         ref={svgRef}
+        onClick={onClick}
         onMouseMove={onMove}
         onMouseLeave={() => setHover(null)}
         role="img"
-        aria-label={trip ? `${trip.title}：${park.name} 的手绘路线图` : `${park.name} 的手绘地图`}
-        {...stylex.props(styles.svg)}
+        aria-label={`${park.name} 的手绘地图`}
+        {...stylex.props(styles.svg, onPick && styles.picking)}
       >
         <g ref={viewRef}>
           {drawing && <g transform={`scale(${1 / drawing.zoom})`} dangerouslySetInnerHTML={{ __html: drawing.svg }} />}
@@ -199,6 +258,20 @@ export function MapCanvas({ park, trip }: { park: Park; trip?: Trip }) {
               vectorEffect="non-scaling-stroke"
             />
           )}
+          {marks.map((m, i) => {
+            const [x, y] = proj.project(m.at);
+            // A zero-length line with round caps is a dot that keeps its size.
+            return (
+              <path
+                key={i}
+                d={`M${x} ${y}h0`}
+                stroke={m.color}
+                strokeWidth={12}
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            );
+          })}
         </g>
       </svg>
       {hover?.name && (

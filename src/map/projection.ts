@@ -11,6 +11,8 @@ export const PX_PER_M = 0.266;
 
 export interface Projection {
   project: (p: LngLat) => [number, number];
+  /** Back from pixels to longitude and latitude. */
+  invert: (xy: [number, number]) => LngLat;
   width: number;
   height: number;
   pxPerM: number;
@@ -25,6 +27,7 @@ export function makeProjection([w, s, e, n]: BBox, pxPerM = PX_PER_M): Projectio
   const k = M_PER_DEG * pxPerM;
   return {
     project: ([lon, lat]) => [(lon - w) * kx * k, (n - lat) * k],
+    invert: ([x, y]) => [w + x / (kx * k), n - y / k],
     width: Math.round((e - w) * kx * k),
     height: Math.round((n - s) * k),
     pxPerM,

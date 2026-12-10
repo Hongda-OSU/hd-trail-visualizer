@@ -2,6 +2,17 @@
 
 export type XY = [number, number];
 
+const EARTH_RADIUS_M = 6_371_000;
+
+/** Great-circle distance in metres between two `[lon, lat]` points; Rust's routing uses the same. */
+export function haversine([lon1, lat1]: XY, [lon2, lat2]: XY): number {
+  const rad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * rad;
+  const dLon = (lon2 - lon1) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(h));
+}
+
 export function length(pts: XY[]): number {
   let total = 0;
   for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);

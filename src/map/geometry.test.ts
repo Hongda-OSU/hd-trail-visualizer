@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { along, inSmallNetwork, inside, simplify, type XY } from "./geometry";
+import { along, haversine, inSmallNetwork, inside, simplify, type XY } from "./geometry";
 
 describe("simplify", () => {
   it("drops points that stay within the tolerance", () => {
@@ -78,5 +78,16 @@ describe("along and inside", () => {
     ];
     expect(inside([5, 3], ring)).toBe(true);
     expect(inside([1, 8], ring)).toBe(false);
+  });
+});
+
+describe("haversine", () => {
+  it("measures M0's drive to Trail 10 as M0 did", () => {
+    // M0's trip.json gives this drive as 1799 m.
+    expect(Math.round(haversine([-86.2371862, 39.1694742], [-86.2166439, 39.1666419]))).toBe(1799);
+  });
+
+  it("is zero between a point and itself", () => {
+    expect(haversine([-86.2, 39.1], [-86.2, 39.1])).toBe(0);
   });
 });

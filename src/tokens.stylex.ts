@@ -9,6 +9,8 @@ export const colors = stylex.defineVars({
   /** Orange text and outlines on the dark grounds. */
   accentText: "#f26a2e",
   accentSoft: "color-mix(in srgb, #c2410c 14%, transparent)",
+  /** Drive steps on the dark grounds; the map's own drive blue is too dark here. */
+  drive: "#7aa5ec",
   onAccent: "#ffffff",
   /** The high-contrast primary button, e.g. 新建出行. */
   ink: "#f5f5f7",
