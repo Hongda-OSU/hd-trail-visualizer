@@ -30,6 +30,18 @@ const STROKE_STEP_PX = 2;
 const REDRAW_DELAY_MS = 150;
 
 /**
+ * Swallows the click that may follow a release, as d3's drag does. The
+ * browser sends it in the same turn as the mouseup, or not at all when
+ * the press and the release were on different elements; a flag kept
+ * for it would then eat the next real click.
+ */
+function swallowClick() {
+  const stop = (e: MouseEvent) => e.stopPropagation();
+  window.addEventListener("click", stop, true);
+  setTimeout(() => window.removeEventListener("click", stop, true), 0);
+}
+
+/**
  * The zoom to draw the map at for a zoom on screen: the nearest power of
  * √2, so lines and names show within a fifth of their drawn size, and
  * names stay put while zooming within a step.
@@ -151,9 +163,6 @@ export function MapCanvas({
   const [spaceHeld, setSpaceHeld] = useState(false);
   // The stroke being drawn, or just drawn and not yet on the map, in zoom 1's pixels.
   const [stroke, setStroke] = useState<[number, number][] | null>(null);
-  // A press that drew a stroke or dragged a handle ends in a click,
-  // which must not place a point.
-  const noClick = useRef(false);
   // The drawings of `trip` at each zoom drawn so far.
   const drawn = useRef<{ trip?: TripDrawing; byZoom: Map<number, string> }>({ byZoom: new Map() });
 
@@ -296,17 +305,12 @@ export function MapCanvas({
   const snapM = () => PICK_PX / (proj.pxPerM * zoomTransform(svgRef.current!).k);
 
   const onClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (noClick.current) {
-      noClick.current = false;
-      return;
-    }
     if (onPick) onPick(proj.invert(mapPoint(e)), snapM());
   };
 
   // Moves handle `i` with the pointer while the button is down, anywhere
   // in the window; a press that does not move leaves it be.
   const dragHandle = (i: number, e: React.MouseEvent, onDrag: NonNullable<typeof onDragHandle>) => {
-    noClick.current = true;
     const start = [e.clientX, e.clientY];
     let moved = false;
     let frame = 0;
@@ -324,6 +328,8 @@ export function MapCanvas({
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       cancelAnimationFrame(frame);
+      // Pressing a handle never places a point, moved or not.
+      swallowClick();
       if (moved) onDrag(i, proj.invert(mapPoint(ev)), snapM(), true);
     };
     window.addEventListener("mousemove", move);
@@ -332,7 +338,6 @@ export function MapCanvas({
 
   // Draws a stroke while the button is down, anywhere in the window.
   const onMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
-    noClick.current = false;
     if (e.button || space.current) return;
     const handle = e.target instanceof Element && e.target.closest("[data-handle]");
     if (handle && onDragHandle) return dragHandle(Number(handle.getAttribute("data-handle")), e, onDragHandle);
@@ -357,7 +362,7 @@ export function MapCanvas({
       window.removeEventListener("mouseup", up);
       if (!drawing) return;
       add(ev);
-      noClick.current = true;
+      swallowClick();
       if (points.length > 1) onStroke(points.map(proj.invert), snapM());
     };
     window.addEventListener("mousemove", move);
