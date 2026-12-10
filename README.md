@@ -54,12 +54,34 @@ pnpm tauri build
 ditto src-tauri/target/release/bundle/macos/hd-trail-visualizer.app /Applications/hd-trail-visualizer.app
 ```
 
+The development and installed apps share one data folder, so quit one before starting the other.
+
+### Parks
+
 Search for a park on the home page, download it (about half a minute), then click its name to open the map.
 
-To draw a trip, click 新建出行, pick a downloaded park and the date, then add steps with + 步行, + 开车 or + GPX. Drag on the map to trace a walk (hold Space to pan while tracing), or click to place its points; press Esc to cancel splitting or placing a pin.
+### Trips
 
-To get Apple Watch tracks, open the Health app on the iPhone, tap your picture, choose Export All Health Data, and send `export.zip` to the Mac. Each workout's track is a `.gpx` file in `apple_health_export/workout-routes/`. The zip holds all your health data, so delete it once the tracks are imported.
+Click 新建出行, pick a downloaded park, the date and a title, then add steps with + 步行, + 开车 or + GPX:
 
-Parks and trips are stored in `~/Library/Application Support/hd-trail-visualizer/`.
+- Walk: drag on the map to trace it, or click points along it; either way it snaps to the trails
+- Drive: click where it ends
+- Hold Space and drag to pan while tracing; ⌘Z undoes; Esc cancels splitting or placing a pin
+- The scissors on a selected walk split it where you click its line
+
+A trip saves a second after each change. To delete one, quit the app and remove its file from `trips/`.
+
+### Apple Watch tracks
+
+Open the Health app on the iPhone, tap your picture, choose Export All Health Data, and send `export.zip` to the Mac. Each workout's track is a `.gpx` file in `apple_health_export/workout-routes/`; import it with + GPX. The zip holds all your health data, so delete it once the tracks are imported.
+
+Parks and trips are stored in `~/Library/Application Support/hd-trail-visualizer/`, in `parks/` and `trips/`.
+
+## Development
+
+- Run every check (types, lint, formatting, tests, clippy): `pnpm check`
+- TypeScript tests: `pnpm test`; Rust tests: `cargo test --manifest-path src-tauri/Cargo.toml`
+- Format: `pnpm format`
+- Tests on real data (a downloaded park, M0's trip, GPX files) are skipped by default; the comment above each says which files to point it at.
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License.
