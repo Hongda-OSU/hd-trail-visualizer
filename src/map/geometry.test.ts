@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inSmallNetwork, simplify, type XY } from "./geometry";
+import { along, inSmallNetwork, inside, simplify, type XY } from "./geometry";
 
 describe("simplify", () => {
   it("drops points that stay within the tolerance", () => {
@@ -54,5 +54,29 @@ describe("inSmallNetwork", () => {
       [55, 50],
     ];
     expect(inSmallNetwork([a, b, alone], 15)).toEqual([false, false, true]);
+  });
+});
+
+describe("along and inside", () => {
+  it("finds the point and the line's direction part of the way along", () => {
+    const line: XY[] = [
+      [0, 0],
+      [0, 0],
+      [10, 0],
+      [10, 10],
+    ];
+    expect(along(line, 0.25)).toEqual({ at: [5, 0], dir: [1, 0] });
+    expect(along(line, 0.75)).toEqual({ at: [10, 5], dir: [0, 1] });
+  });
+
+  it("tells a point inside a ring from one outside", () => {
+    const ring: XY[] = [
+      [0, 0],
+      [10, 0],
+      [5, 10],
+      [0, 0],
+    ];
+    expect(inside([5, 3], ring)).toBe(true);
+    expect(inside([1, 8], ring)).toBe(false);
   });
 });

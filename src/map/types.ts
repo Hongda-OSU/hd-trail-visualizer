@@ -48,3 +48,46 @@ export interface Park {
 }
 
 export const TRAIL_HIGHWAYS = ["path", "footway", "track", "bridleway", "steps", "cycleway"];
+
+// Trip file shapes (PRD §7.2), as `src-tauri/src/trips.rs` reads and
+// writes them.
+
+export type Mode = "walk" | "drive";
+/** How a step was made: traced, placed point by point, or imported. */
+export type Input = "trace" | "points" | "gpx";
+
+export interface Step {
+  mode: Mode;
+  input: Input;
+  /** What was traced, placed or imported; at least two. */
+  points: LngLat[];
+  /** The line drawn; for a drive, its two ends. */
+  path: LngLat[];
+  /** Inclusive index ranges of `path` drawn as free lines. */
+  freeRanges?: [number, number][];
+  meters: number;
+  note?: string;
+}
+
+/** A named place marked on the map. */
+export interface Pin {
+  id: string;
+  lngLat: LngLat;
+  label: string;
+  note: string;
+}
+
+export interface Trip {
+  id: string;
+  parkId: string;
+  parkName: string;
+  /** `YYYY-MM-DD`. */
+  date: string;
+  title: string;
+  steps: Step[];
+  pins: Pin[];
+  /** The export style; none means crayon. */
+  style?: "crayon" | "ink" | "pencil" | "marker";
+  createdAt: string;
+  updatedAt: string;
+}

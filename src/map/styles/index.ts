@@ -24,7 +24,16 @@ export interface MapStyle {
   /** With `inner`, a road is two edges with `inner.stroke` between them. */
   road: { stroke: string; width: number; inner?: { stroke: string; width: number } };
   trail: { stroke: string; hiking: string };
-  walk: { stroke: string; width: number; roughness: number; double?: boolean; multi?: number; highlight?: string };
+  walk: {
+    stroke: string;
+    width: number;
+    roughness: number;
+    double?: boolean;
+    multi?: number;
+    highlight?: string;
+    /** Parts with no trail near, kept as traced: drawn apart from the snapped line (PRD §5). New since M0. */
+    free: { width: number; dash: number[] };
+  };
   drive: { stroke: string; width: number; dash: number[] };
   badge: "circle" | "filled" | "sticker";
   roughness: number;
@@ -52,7 +61,7 @@ export const crayon: MapStyle = {
   // two edges with the paper between them set roads apart.
   road: { stroke: "#b9ad97", width: 4.4, inner: { stroke: "#fbf7ee", width: 2 } },
   trail: { stroke: "#c8c0b1", hiking: "#9c9384" },
-  walk: { stroke: "#d9480f", width: 4.2, roughness: 1.1 },
+  walk: { stroke: "#d9480f", width: 4.2, roughness: 1.1, free: { width: 3, dash: [1, 7] } },
   drive: { stroke: "#3b5b92", width: 2.6, dash: [12, 9] },
   badge: "circle",
   roughness: 1,

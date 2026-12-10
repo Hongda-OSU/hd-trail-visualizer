@@ -125,9 +125,16 @@ export function textWidth(style: MapStyle, s: string): number {
 /** What a `halo` label covers, outline included. */
 export function haloBox(style: MapStyle, x: number, y: number, s: string, a: { size: number; anchor?: Anchor }): Box {
   const size = fontSize(style, s, a.size);
+  const [left, top, right] = bodyBox(style, x, y, s, a);
+  return [left - HALO, top - HALO, right + HALO, y + DESCENT * size + HALO];
+}
+
+/** The letters' bodies, from the baseline up: a line through here crosses them. */
+export function bodyBox(style: MapStyle, x: number, y: number, s: string, a: { size: number; anchor?: Anchor }): Box {
+  const size = fontSize(style, s, a.size);
   const w = textWidth(style, s) * size;
   const left = a.anchor === "middle" ? x - w / 2 : a.anchor === "end" ? x - w : x;
-  return [left - HALO, y - ASCENT * size - HALO, left + w + HALO, y + DESCENT * size + HALO];
+  return [left, y - ASCENT * size, left + w, y];
 }
 
 /** Text with a paper-coloured outline underneath, so it reads over lines. */

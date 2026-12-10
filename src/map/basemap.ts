@@ -1,12 +1,13 @@
 // The hand-drawn base map: water, rivers, roads, trails and trail
 // names, drawn with rough.js in the order and with the parameters of
-// the M0 prototype.
+// the M0 prototype; with a trip, its steps and pins over it.
 
 import { inSmallNetwork, length, pointAt, simplify, type XY } from "./geometry";
 import { PX_PER_M, makeProjection, type Projection } from "./projection";
 import type { MapStyle } from "./styles";
 import { placeLabels, type Label, type Spot } from "./labels";
 import { ASCENT, DESCENT, Pen, attrs, textWidth } from "./svg";
+import { renderTrip, walkedSegments, type TripDrawing } from "./trip";
 import { TRAIL_HIGHWAYS, type BBox, type Feature, type LngLat, type Park, type Route } from "./types";
 
 // What a zoom draws. Zoom 1 draws what M0 drew; zoomed out, things too
@@ -46,8 +47,8 @@ export interface BaseMap {
 }
 
 export interface BaseMapOptions {
-  /** Points labels should keep away from, in this map's pixels: step numbers and pins. */
-  avoid?: XY[];
+  /** A trip to draw over the map; the trails it walks are named first. */
+  trip?: TripDrawing;
   pen?: Pen;
   /**
    * Scale relative to `PX_PER_M`; 2 draws the park twice as wide. Line
@@ -141,6 +142,36 @@ function lakeSpots(style: MapStyle, name: string, ring: XY[]): Spot[] {
   return fits ? [{ x, y: y + ((ASCENT - DESCENT) / 2) * LAKE_SIZE, anchor }, ...around] : around;
 }
 
+/**
+ * The names of the trails walked, longest walked first: a trail's routes
+ * (Trail 8), else its own name. Each comes with the parts walked.
+ */
+function walkedNames(park: Park, trails: Line[], walked: Set<string>, project: (p: LngLat) => XY): [string, XY[][]][] {
+  const byName = new Map<string, XY[][]>();
+  for (const f of trails) {
+    const coords = f.geometry.coordinates;
+    const pieces: XY[][] = [];
+    let run: LngLat[] = [];
+    const flush = () => {
+      if (run.length > 1) pieces.push(run.map(project));
+      run = [];
+    };
+    for (let i = 1; i < coords.length; i++) {
+      if (walked.has(`${coords[i - 1].join()};${coords[i].join()}`)) {
+        if (!run.length) run.push(coords[i - 1]);
+        run.push(coords[i]);
+      } else flush();
+    }
+    flush();
+    if (!pieces.length) continue;
+    const routes = park.routes.filter((r) => r.wayIds.includes(f.id)).map(routeLabel);
+    const names = routes.filter((n): n is string => !!n);
+    if (!names.length && f.properties.name) names.push(f.properties.name);
+    for (const name of names) byName.set(name, [...(byName.get(name) ?? []), ...pieces]);
+  }
+  return [...byName].sort((a, b) => total(b[1]) - total(a[1]));
+}
+
 export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options: BaseMapOptions = {}): BaseMap {
   const pen = options.pen ?? new Pen();
   const zoom = options.zoom ?? 1;
@@ -177,12 +208,14 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
   const lines = (pred: (f: Feature) => boolean) => visibleLines.filter((f) => !small.has(f.id) && pred(f));
 
   const water: string[] = [];
+  const waterRings: { name?: string; ring: XY[] }[] = [];
   const lakes: { name: string; ring: XY[] }[] = [];
   for (const f of visible) {
     if (f.geometry.type !== "Polygon" || f.properties.natural !== "water") continue;
     const [outer, ...holes] = f.geometry.coordinates;
     if (zoom < 1 && smallerThan(outer.map(project), MIN_WATER_PX)) continue;
     const ring = path(outer);
+    waterRings.push({ name: f.properties.name, ring });
     if (f.properties.name) lakes.push({ name: f.properties.name, ring });
     water.push(
       pen.polygon(ring, {
@@ -246,10 +279,13 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     });
   });
 
-  // Names, most important first, each once: the park's routes, then
-  // lakes, within each the biggest first. Other trails are named only
-  // where the park has no routes, as their names are all it has. Zoomed
-  // out, small lakes go unnamed.
+  const trip = options.trip && renderTrip(options.trip, proj, style, pen, waterRings);
+
+  // Names, most important first, each once: the trip's pins, the trails
+  // it walks, the park's routes, then lakes, within each the biggest
+  // first. Other trails are named only where the trip walks them or the
+  // park has no routes, as their names are all it has. Zoomed out, small
+  // lakes go unnamed.
   const byId = new Map(visible.map((f) => [f.id, f]));
   const named = new Set<string>();
   const routeNames = park.routes
@@ -274,6 +310,18 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     named.add(text);
     labels.push({ text, size, fill, spots });
   };
+  for (const pin of trip?.labels ?? []) {
+    named.add(pin.text);
+    labels.push(pin);
+  }
+  if (options.trip) {
+    // Beside the part walked, else anywhere along the trail.
+    const everywhere = new Map([...routeNames.map((r) => [r.text, r.pieces] as const), ...trailNames]);
+    for (const [text, pieces] of walkedNames(park, trailLines, walkedSegments(options.trip), project)) {
+      const spots = [...lineSpots(pieces, ROUTE_SIZE), ...lineSpots(everywhere.get(text) ?? [], ROUTE_SIZE)];
+      add(text, ROUTE_SIZE, style.muted, spots);
+    }
+  }
   for (const r of routeNames) add(r.text, ROUTE_SIZE, style.muted, lineSpots(r.pieces, ROUTE_SIZE));
   for (const lake of lakes.sort((a, b) => area(b.ring) - area(a.ring))) {
     if (zoom < 1 && smallerThan(lake.ring, MIN_NAMED_LAKE_PX)) continue;
@@ -285,7 +333,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     const room = Math.max(...pieces.map(length));
     if (room >= textWidth(style, name) * TRAIL_SIZE) add(name, TRAIL_SIZE, style.muted, lineSpots(pieces, TRAIL_SIZE));
   }
-  const placed = placeLabels(style, labels, W, H, options.avoid);
+  const placed = placeLabels(style, labels, W, H, trip?.avoid, trip?.keepOff);
 
   const svg =
     `<g class="basemap">` +
@@ -296,7 +344,9 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     `<g data-layer="rivers">${rivers.join("")}</g>` +
     `<g data-layer="roads">${roads.join("")}</g>` +
     `<g data-layer="trails">${trails.join("")}</g>` +
+    (trip ? `<g data-layer="trip">${trip.lines}</g>` : "") +
     `<g data-layer="labels">${placed.join("")}</g>` +
+    (trip ? `<g data-layer="marks">${trip.marks}</g>` : "") +
     `</g></g>`;
   return { svg, proj };
 }

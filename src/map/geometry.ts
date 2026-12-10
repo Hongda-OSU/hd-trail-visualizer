@@ -10,17 +10,32 @@ export function length(pts: XY[]): number {
 
 /** The point `frac` of the way along a polyline. */
 export function pointAt(pts: XY[], frac: number): XY {
+  return along(pts, frac).at;
+}
+
+/** The point `frac` of the way along a polyline, and the unit vector of the line there. */
+export function along(pts: XY[], frac: number): { at: XY; dir: XY } {
   let goal = length(pts) * frac;
+  let dir: XY = [1, 0];
   for (let i = 1; i < pts.length; i++) {
     const [a, b] = [pts[i - 1], pts[i]];
     const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (goal <= d) {
-      const t = d ? goal / d : 0;
-      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    }
+    if (!d) continue;
+    dir = [(b[0] - a[0]) / d, (b[1] - a[1]) / d];
+    if (goal <= d) return { at: [a[0] + dir[0] * goal, a[1] + dir[1] * goal], dir };
     goal -= d;
   }
-  return pts[pts.length - 1];
+  return { at: pts[pts.length - 1], dir };
+}
+
+/** Whether `p` is inside the ring (even–odd rule). */
+export function inside(p: XY, ring: XY[]): boolean {
+  let yes = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [[xi, yi], [xj, yj]] = [ring[i], ring[j]];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) yes = !yes;
+  }
+  return yes;
 }
 
 export function distToSegment(p: XY, a: XY, b: XY): number {
