@@ -1,3 +1,5 @@
+<img src="src-tauri/icons/128x128@2x.png" width="128" height="128" alt="hd-trail-visualizer app icon: a pixel-art hiker in an orange hat with a blue backpack, holding open a map with an orange route and a lake">
+
 # hd-trail-visualizer
 
 A macOS app that draws hiking and driving trips on a hand-drawn map of a park, for travel posts and a travel-guide site.
