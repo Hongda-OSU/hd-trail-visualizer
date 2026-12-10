@@ -1,3 +1,4 @@
+mod gpx;
 mod park;
 mod routing;
 mod store;
@@ -119,6 +120,18 @@ fn match_stroke(
     Ok(graph_of(&graph, park_id)?.match_stroke(&stroke, snap_meters))
 }
 
+/// The track in a GPX file's `text`, thinned, if any of it is in park
+/// `park_id`.
+#[tauri::command]
+fn read_gpx(park_id: String, text: String, graph: State<OpenGraph>) -> Result<Vec<Coord>, String> {
+    let track = gpx::read(&text)?;
+    let g = graph_of(&graph, park_id)?;
+    if !track.iter().any(|&p| g.contains(p)) {
+        return Err("这段轨迹不在这个公园里".into());
+    }
+    Ok(track)
+}
+
 /// Every trip, newest first, with files that are not valid trips.
 #[tauri::command]
 fn list_trips() -> Result<Vec<TripEntry>, String> {
@@ -238,6 +251,7 @@ pub fn run() {
             load_park,
             route,
             match_stroke,
+            read_gpx,
             list_trips,
             load_trip,
             create_trip,

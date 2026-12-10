@@ -92,6 +92,8 @@ pub struct Graph {
     grid: HashMap<(i64, i64), Vec<usize>>,
     /// Metres per degree of longitude at the park's latitude.
     kx: f64,
+    /// The park's bounds: `[west, south, east, north]`.
+    bbox: [f64; 4],
 }
 
 impl Graph {
@@ -111,6 +113,7 @@ impl Graph {
             adj: vec![],
             grid: HashMap::new(),
             kx: M_PER_DEG * lat.to_radians().cos(),
+            bbox: park.bbox,
         };
         let mut index: HashMap<i64, usize> = HashMap::new();
         for f in &park.features {
@@ -150,6 +153,12 @@ impl Graph {
             }
         }
         g
+    }
+
+    /// Whether `p` is within the park's bounds.
+    pub fn contains(&self, [lon, lat]: Coord) -> bool {
+        let [w, s, e, n] = self.bbox;
+        (w..=e).contains(&lon) && (s..=n).contains(&lat)
     }
 
     fn add_segment(&mut self, a: usize, b: usize, factor: f64, road: bool) {
@@ -627,6 +636,15 @@ mod tests {
 
     fn near(a: Coord, b: Coord) -> bool {
         haversine(a, b) < 0.05
+    }
+
+    #[test]
+    fn knows_the_park_bounds() {
+        let g = graph(vec![], &[]);
+        assert!(g.contains(at(0.0, 0.0)));
+        assert!(g.contains(at(-1999.0, 1999.0)));
+        assert!(!g.contains(at(2100.0, 0.0)));
+        assert!(!g.contains(at(0.0, -2100.0)));
     }
 
     #[test]
