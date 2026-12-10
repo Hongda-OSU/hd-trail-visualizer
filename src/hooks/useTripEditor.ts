@@ -8,6 +8,7 @@ import type { TripDrawing } from "../map/trip";
 import type { LngLat, Mode, Pin, Trip } from "../map/types";
 import * as edit from "../tripEdit";
 import type { EditStep, Routed } from "../tripEdit";
+import { splitStep } from "../tripSplit";
 
 const SAVE_DELAY_MS = 1000;
 
@@ -17,8 +18,9 @@ interface Snapshot {
   pins: Pin[];
 }
 
-/** What the map edits: a step, a pin, or a pin about to be placed. */
-type Selection = { kind: "step"; key: number } | { kind: "pin"; id: string } | { kind: "newPin" };
+/** What the map edits: a step, a pin, a pin about to be placed, or a walk about to be split. */
+type Selection =
+  { kind: "step"; key: number } | { kind: "pin"; id: string } | { kind: "newPin" } | { kind: "split"; key: number };
 
 interface Editing {
   /** Everything but the steps, with the pins as they are now; its own `steps` are the ones it was opened with. */
@@ -44,7 +46,7 @@ const withSnapshot = (ed: Editing, next: Snapshot): Editing => ({
 function settle(ed: Editing, wanted: Selection | null): Editing {
   const there =
     !wanted ||
-    (wanted.kind === "step" && ed.steps.some((s) => s.key === wanted.key)) ||
+    ((wanted.kind === "step" || wanted.kind === "split") && ed.steps.some((s) => s.key === wanted.key)) ||
     (wanted.kind === "pin" && ed.trip.pins.some((p) => p.id === wanted.id)) ||
     wanted.kind === "newPin";
   const last = edit.last(ed.steps);
@@ -216,7 +218,8 @@ export function useTripEditor(openFile: string) {
   }, []);
 
   const selection = editing?.selection ?? null;
-  const stepKey = selection?.kind === "step" ? selection.key : null;
+  const stepKey = selection?.kind === "step" || selection?.kind === "split" ? selection.key : null;
+  const splitKey = selection?.kind === "split" ? selection.key : null;
   const pinId = selection?.kind === "pin" ? selection.id : null;
 
   const addStep = useCallback(
@@ -255,6 +258,39 @@ export function useTripEditor(openFile: string) {
       changeSteps((steps) => edit.addGpx(steps, key, track), { kind: "step", key });
     },
     [changeSteps, parkId],
+  );
+
+  /** The next click on walk `key`'s line splits it there; called again, it stops waiting. */
+  const toggleSplit = useCallback(
+    (key: number) =>
+      setEditing((ed) => {
+        if (!ed) return ed;
+        const on = ed.selection?.kind === "split" && ed.selection.key === key;
+        return { ...ed, selection: { kind: on ? "step" : "split", key } };
+      }),
+    [],
+  );
+  /** Splits the walk waiting for it where a click at `at` lands on its line, if within `withinM`; else it keeps waiting. */
+  const splitAt = useCallback(
+    (at: LngLat, withinM: number) => {
+      if (splitKey == null) return;
+      const second = edit.newKey();
+      changeSteps((steps) => splitStep(steps, splitKey, at, withinM, second), { kind: "step", key: second });
+    },
+    [changeSteps, splitKey],
+  );
+  /** Stops waiting for a click to split a walk or place a pin. */
+  const cancelPick = useCallback(
+    () =>
+      setEditing((ed) => {
+        const now = ed?.selection;
+        if (!ed || !now) return ed;
+        if (now.kind === "split") return { ...ed, selection: { kind: "step", key: now.key } };
+        if (now.kind !== "newPin") return ed;
+        const last = edit.last(ed.steps);
+        return { ...ed, selection: last ? { kind: "step", key: last.key } : null };
+      }),
+    [],
   );
 
   /** The next click on the map places a pin. */
@@ -324,6 +360,7 @@ export function useTripEditor(openFile: string) {
     selected: stepKey,
     selectedPin: pinId,
     placingPin: selection?.kind === "newPin",
+    splitting: splitKey != null,
     drawing,
     canUndo: !!editing?.history.length,
     saving: saving || dirty || routing,
@@ -336,6 +373,9 @@ export function useTripEditor(openFile: string) {
     dragPoint,
     deleteStep,
     importGpx,
+    toggleSplit,
+    splitAt,
+    cancelPick,
     startPin,
     addPin,
     dragPin,

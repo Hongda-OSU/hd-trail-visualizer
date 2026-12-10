@@ -1,12 +1,13 @@
 // The editor's side panel: title and date, the steps with their
 // numbers, distances and notes, the pins with their names and notes,
-// buttons to add either or import a GPX track, and whether the trip is
-// saved.
+// buttons to add either, import a GPX track or split a walk, and
+// whether the trip is saved.
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { errorText, km } from "../api";
 import type { TripEditor } from "../hooks/useTripEditor";
 import { canPlace, canTrace, drawable, needsRoute, walkMeters, type EditStep } from "../tripEdit";
+import { canSplit } from "../tripSplit";
 import { Button, Dialog, Icon, ui } from "../ui";
 import { colors } from "../tokens.stylex";
 
@@ -17,6 +18,8 @@ const styles = stylex.create({
     flexBasis: "320px",
     display: "flex",
     flexDirection: "column",
+    // A row's buttons and note box would otherwise widen the panel.
+    minWidth: 0,
     minHeight: 0,
     backgroundColor: colors.bar,
     borderLeftWidth: 1,
@@ -140,11 +143,13 @@ function hint(editor: TripEditor, s: EditStep | undefined, n: number | null): st
   if (editor.selectedPin) return "拖动地图上的圆点可以移动这个打点。";
   if (!s) return "点下面的「+ 步行」「+ 开车」开始画，或用「+ GPX」导入手表记的轨迹。";
   const which = n ? `第 ${n} 段` : "新的一段";
+  if (editor.splitting) return `在${which}的路线上点一下，从那里拆成两段；按 Esc 取消。`;
   const pan = "按住空格可以拖动地图。";
   if (canTrace(s) && canPlace(s)) return `在地图上按住拖动，沿步道描出${which}；也可以依次点下经过的地方。${pan}`;
   if (canTrace(s)) return `按住拖动接着描${which}，⌘Z 撤掉上一笔。${pan}`;
   if (canPlace(s)) return `在地图上点一下，给${which}加一个点${s.points.length ? "；拖动圆点可以移动它" : ""}。`;
-  if (s.input === "gpx") return `${which}是导入的 GPX 轨迹，不能拖点或描线；要换就删掉它，再导入一次。`;
+  if (s.input === "gpx")
+    return `${which}是导入的 GPX 轨迹，不能拖点或描线；点剪刀可以把它拆成两段，要换就删掉它再导入一次。`;
   return "";
 }
 
@@ -242,6 +247,19 @@ export function StepList({ editor }: { editor: TripEditor }) {
                   {...stylex.props(styles.control, styles.note)}
                 />
               </div>
+              {s.key === selected && canSplit(s) && (
+                <Button
+                  variant={editor.splitting ? "accent" : "ghost"}
+                  aria-label={`拆开第 ${numbers[i]} 段`}
+                  aria-pressed={editor.splitting}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    editor.toggleSplit(s.key);
+                  }}
+                >
+                  <Icon name="scissors" />
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 aria-label={numbers[i] ? `删掉第 ${numbers[i]} 段` : "删掉这一段"}

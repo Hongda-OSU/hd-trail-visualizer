@@ -1,5 +1,6 @@
 // A trip over its park's map, open for editing: trace walks or place
-// points, drag them, add and delete steps and pins, write notes, undo.
+// points, drag them, add, split and delete steps, add pins, write notes,
+// undo.
 // It saves itself, and asks first when going back, closing the window
 // or quitting would lose something.
 import { useEffect, useMemo, useState } from "react";
@@ -53,24 +54,27 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
   const osmId = parkId && osmIdOf(parkId);
   const dl = osmId ? parks.downloads[osmId] : undefined;
 
-  // ⌘Z undoes an edit on the map; in a text box it undoes the typing, and
-  // under a dialog it waits.
+  // ⌘Z undoes an edit on the map, and Esc stops waiting for a click to
+  // split a walk or place a pin; in a text box ⌘Z undoes the typing, and
+  // under a dialog both wait.
+  const { cancelPick } = editor;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!e.metaKey || e.shiftKey || e.key.toLowerCase() !== "z") return;
       if (e.target instanceof Element && e.target.closest("input, textarea, select, dialog")) return;
+      if (e.key === "Escape") return cancelPick();
+      if (!e.metaKey || e.shiftKey || e.key.toLowerCase() !== "z") return;
       e.preventDefault();
       undo();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo]);
+  }, [undo, cancelPick]);
 
   // The selected step's placed points can be dragged, once it is no
   // longer a walk that could be traced: a stroke begins where the walk
   // starts, which would grab its first point instead.
   const current = steps.find((s) => s.key === editor.selected);
-  const movable = current && canPlace(current) && !canTrace(current) ? current : undefined;
+  const movable = !editor.splitting && current && canPlace(current) && !canTrace(current) ? current : undefined;
   const pin = editor.pins.find((p) => p.id === editor.selectedPin);
   const handles = useMemo<Handle[]>(() => {
     if (pin) return [{ at: pin.lngLat, color: crayon.ink }];
@@ -182,8 +186,16 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
                 park={park}
                 trip={drawing ?? undefined}
                 marks={marks}
-                onPick={editor.placingPin ? editor.addPin : current && canPlace(current) ? editor.addPoint : undefined}
-                onStroke={current && canTrace(current) ? editor.addStroke : undefined}
+                onPick={
+                  editor.placingPin
+                    ? editor.addPin
+                    : editor.splitting
+                      ? editor.splitAt
+                      : current && canPlace(current)
+                        ? editor.addPoint
+                        : undefined
+                }
+                onStroke={!editor.splitting && current && canTrace(current) ? editor.addStroke : undefined}
                 handles={handles}
                 onDragHandle={onDragHandle}
               />
