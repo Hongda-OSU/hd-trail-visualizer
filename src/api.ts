@@ -70,6 +70,8 @@ export const api = {
   /** Snaps a traced line onto the trails it follows; parts farther than `snapMeters` stay as traced. */
   matchStroke: (parkId: string, stroke: LngLat[], snapMeters: number) =>
     invoke<Routed>("match_stroke", { parkId, stroke, snapMeters }),
+  /** The track in a GPX file's text, thinned to about 10 m apart; rejects a file with no track in the park. */
+  readGpx: (parkId: string, text: string) => invoke<LngLat[]>("read_gpx", { parkId, text }),
   /** While set, closing the window or quitting asks the page first, through onCloseRequest. */
   setUnsaved: (unsaved: boolean) => invoke<void>("set_unsaved", { unsaved }),
   quitAnyway: () => invoke<void>("quit_anyway"),

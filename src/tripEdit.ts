@@ -12,7 +12,7 @@ export interface EditStep extends Step {
   snapM: number;
   /** The `points` array `path` was routed for; a walk whose points are newer waits for a route. */
   routedFor?: LngLat[];
-  /** A traced walk's strokes; a traced step read from its file is one stroke. */
+  /** A traced walk's strokes; a traced step read from its file is one stroke, and so is a GPX track. */
   strokes?: Stroke[];
 }
 
@@ -63,6 +63,12 @@ const SAME_M = 0.5;
  */
 const NEXT_TRAIL_M = 5;
 
+/**
+ * How far a GPX track snaps onto trails, whatever the zoom: watch
+ * tracks keep within a few metres of the trail, and seldom stray 30.
+ */
+export const GPX_SNAP_M = 30;
+
 let lastKey = 0;
 export const newKey = () => ++lastKey;
 
@@ -105,6 +111,14 @@ export function addStep(steps: EditStep[], mode: Mode, key: number): EditStep[] 
   const end = prev && last(prev.points);
   const points = end ? [end] : [];
   return [...steps, { mode, input: "points", points, path: [], meters: 0, key, snapM: 0 }];
+}
+
+/** A new last walk from a watch track, snapped like one stroke; it starts where the track does. */
+export function addGpx(steps: EditStep[], key: number, track: LngLat[]): EditStep[] {
+  if (track.length < 2) return steps;
+  const stroke: Stroke = { drawn: track, snapM: GPX_SNAP_M, upTo: track };
+  const step: EditStep = { mode: "walk", input: "gpx", points: track, path: [], meters: 0, key, snapM: GPX_SNAP_M };
+  return [...steps, { ...step, strokes: [stroke] }];
 }
 
 /**

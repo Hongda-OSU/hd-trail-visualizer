@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LngLat, Trip } from "./map/types";
 import {
+  addGpx,
   addPin,
   addPoint,
   addStep,
@@ -11,6 +12,7 @@ import {
   complete,
   deleteStep,
   fromTrip,
+  GPX_SNAP_M,
   movePin,
   movePoint,
   nextPinId,
@@ -203,6 +205,39 @@ describe("tracing", () => {
     expect(nextRoute(read)).toBeNull();
     const more = addStroke([read], read.key, [B, D], 10);
     expect(nextRoute(more[0])).toMatchObject({ points: [B, B, D], append: true });
+  });
+});
+
+describe("gpx", () => {
+  const track: LngLat[] = [A, C, B];
+
+  it("adds a walk that snaps the whole track as one stroke, from where the track starts", () => {
+    const steps = addGpx(routedWalk(9), 1, track);
+    const s = steps[1];
+    expect(s).toMatchObject({ mode: "walk", input: "gpx", points: track, key: 1 });
+    expect(nextRoute(s)).toEqual({ kind: "match", points: track, snapM: GPX_SNAP_M, upTo: track, append: false });
+  });
+
+  it("takes no strokes or placed points", () => {
+    const steps = addGpx([], 1, track);
+    expect(canTrace(steps[0]) || canPlace(steps[0])).toBe(false);
+    expect(addPoint(steps, 1, A, 10)).toEqual(steps);
+    expect(addStroke(steps, 1, [A, B], 10)).toEqual(steps);
+  });
+
+  it("saves as a GPX walk once snapped, and needs no snapping when read back", () => {
+    const steps = addGpx([], 1, track);
+    const snapped = applyRoute(steps, 1, track, { path: [A, C, B], meters: 3000, freeRanges: [[1, 2]] });
+    expect(complete(snapped[0])).toBe(true);
+    const saved = toTrip(trip, snapped);
+    expect(saved.steps).toEqual([
+      { mode: "walk", input: "gpx", points: track, path: [A, C, B], meters: 3000, freeRanges: [[1, 2]] },
+    ]);
+    expect(needsRoute(fromTrip(saved)[0])).toBe(false);
+  });
+
+  it("ignores a track of fewer than two points", () => {
+    expect(addGpx([], 1, [A])).toEqual([]);
   });
 });
 

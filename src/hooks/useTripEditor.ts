@@ -246,6 +246,16 @@ export function useTripEditor(openFile: string) {
     [drag, stepKey],
   );
   const deleteStep = useCallback((key: number) => changeSteps((steps) => edit.deleteStep(steps, key)), [changeSteps]);
+  /** Adds the track in a GPX file's text as a new last walk; rejects with why it cannot. */
+  const importGpx = useCallback(
+    async (text: string) => {
+      if (!parkId) return;
+      const track = await api.readGpx(parkId, text);
+      const key = edit.newKey();
+      changeSteps((steps) => edit.addGpx(steps, key, track), { kind: "step", key });
+    },
+    [changeSteps, parkId],
+  );
 
   /** The next click on the map places a pin. */
   const startPin = useCallback(() => setEditing((ed) => ed && { ...ed, selection: { kind: "newPin" } }), []);
@@ -325,6 +335,7 @@ export function useTripEditor(openFile: string) {
     addStroke,
     dragPoint,
     deleteStep,
+    importGpx,
     startPin,
     addPin,
     dragPin,

@@ -1,12 +1,13 @@
 // The editor's side panel: title and date, the steps with their
 // numbers, distances and notes, the pins with their names and notes,
-// buttons to add either, and whether the trip is saved.
-import { useEffect, useRef } from "react";
+// buttons to add either or import a GPX track, and whether the trip is
+// saved.
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { km } from "../api";
+import { errorText, km } from "../api";
 import type { TripEditor } from "../hooks/useTripEditor";
 import { canPlace, canTrace, drawable, needsRoute, walkMeters, type EditStep } from "../tripEdit";
-import { Button, Icon, ui } from "../ui";
+import { Button, Dialog, Icon, ui } from "../ui";
 import { colors } from "../tokens.stylex";
 
 const styles = stylex.create({
@@ -112,6 +113,7 @@ const styles = stylex.create({
   },
   name: { fontWeight: 600 },
   add: { display: "flex", gap: 8, paddingBlock: 10, paddingInline: 16 },
+  message: { margin: 0, lineHeight: 1.5 },
   status: {
     paddingBlock: 10,
     paddingInline: 16,
@@ -125,8 +127,9 @@ const MODE = { walk: "步行", drive: "开车" };
 
 /** What a step still needs, or its distance once it has a line. */
 function stepText(s: EditStep): string {
-  if (needsRoute(s)) return `${MODE[s.mode]} · 正在连线…`;
-  if (drawable(s)) return `${MODE[s.mode]} · ${km(s.meters)}`;
+  const what = s.input === "gpx" ? `${MODE[s.mode]} · GPX` : MODE[s.mode];
+  if (needsRoute(s)) return `${what} · 正在连线…`;
+  if (drawable(s)) return `${what} · ${km(s.meters)}`;
   if (s.mode === "drive") return `开车 · 在地图上点${s.points.length ? "终点" : "起点"}`;
   return `步行 · 在地图上描线，或点${s.points.length ? "下一个地方" : "起点"}`;
 }
@@ -135,17 +138,20 @@ function stepText(s: EditStep): string {
 function hint(editor: TripEditor, s: EditStep | undefined, n: number | null): string {
   if (editor.placingPin) return "在地图上点一下，放一个打点。";
   if (editor.selectedPin) return "拖动地图上的圆点可以移动这个打点。";
-  if (!s) return "点下面的「+ 步行」或「+ 开车」开始画。";
+  if (!s) return "点下面的「+ 步行」「+ 开车」开始画，或用「+ GPX」导入手表记的轨迹。";
   const which = n ? `第 ${n} 段` : "新的一段";
   const pan = "按住空格可以拖动地图。";
   if (canTrace(s) && canPlace(s)) return `在地图上按住拖动，沿步道描出${which}；也可以依次点下经过的地方。${pan}`;
   if (canTrace(s)) return `按住拖动接着描${which}，⌘Z 撤掉上一笔。${pan}`;
   if (canPlace(s)) return `在地图上点一下，给${which}加一个点${s.points.length ? "；拖动圆点可以移动它" : ""}。`;
+  if (s.input === "gpx") return `${which}是导入的 GPX 轨迹，不能拖点或描线；要换就删掉它，再导入一次。`;
   return "";
 }
 
 export function StepList({ editor }: { editor: TripEditor }) {
   const { trip, steps, pins, selected, selectedPin } = editor;
+  const gpxFile = useRef<HTMLInputElement>(null);
+  const [gpxError, setGpxError] = useState<string | null>(null);
   // A step or pin just added is selected; keep it in view when the panel scrolls.
   const selectedRow = useRef<HTMLLIElement>(null);
   useEffect(
@@ -158,6 +164,18 @@ export function StepList({ editor }: { editor: TripEditor }) {
     if (pinName.current && !pinName.current.value) pinName.current.focus();
   }, [selectedPin]);
   if (!trip) return null;
+
+  const importGpx = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Choosing the same file again still imports it.
+    e.target.value = "";
+    if (!file) return;
+    try {
+      await editor.importGpx(await file.text());
+    } catch (err) {
+      setGpxError(errorText(err));
+    }
+  };
   // Numbers follow the map, which numbers the steps that have a line.
   let n = 0;
   const numbers = steps.map((s) => (drawable(s) ? ++n : null));
@@ -247,6 +265,11 @@ export function StepList({ editor }: { editor: TripEditor }) {
             <Icon name="plus" />
             开车
           </Button>
+          <Button onClick={() => gpxFile.current?.click()}>
+            <Icon name="plus" />
+            GPX
+          </Button>
+          <input ref={gpxFile} type="file" accept=".gpx" hidden onChange={(e) => void importGpx(e)} />
         </div>
 
         <div {...stylex.props(styles.head)}>
@@ -303,6 +326,22 @@ export function StepList({ editor }: { editor: TripEditor }) {
       </div>
 
       <div {...stylex.props(styles.status)}>{status}</div>
+
+      {gpxError && (
+        <Dialog labelledBy="gpx-error-title" onClose={() => setGpxError(null)}>
+          <div {...stylex.props(ui.dialogBody)}>
+            <h2 id="gpx-error-title" {...stylex.props(ui.dialogTitle)}>
+              没能导入 GPX
+            </h2>
+            <p {...stylex.props(styles.message)}>{gpxError}。</p>
+            <div {...stylex.props(ui.dialogActions)}>
+              <Button variant="primary" data-autofocus onClick={() => setGpxError(null)}>
+                好
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
     </aside>
   );
 }
