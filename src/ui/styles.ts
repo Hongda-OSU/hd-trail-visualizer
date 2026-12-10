@@ -29,6 +29,9 @@ export const ui = stylex.create({
       ":focus": `2px solid ${colors.accentText}`,
     },
   },
+  dialogBody: { display: "flex", flexDirection: "column", gap: 14 },
+  dialogTitle: { margin: 0, fontSize: 17, fontWeight: 700 },
+  dialogActions: { display: "flex", justifyContent: "flex-end", gap: 8, paddingTop: 4 },
   card: {
     borderWidth: 1,
     borderStyle: "solid",

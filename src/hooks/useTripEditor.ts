@@ -1,6 +1,7 @@
 // The trip open in the editor: its steps and undo, walks routed through
 // Rust, and saving a second after the last change. A failed save keeps
-// the changes and tries again on the next one.
+// the changes and tries again on the next one. Steps not yet complete are
+// not saved; `unsaved` says what leaving now would lose.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText } from "../api";
 import type { TripDrawing } from "../map/trip";
@@ -28,6 +29,8 @@ export function useTripEditor(openFile: string) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [routeError, setRouteError] = useState<string | null>(null);
+  // savedJson as soon as a save lands, before the page renders it.
+  const savedRef = useRef("");
 
   useEffect(() => {
     let live = true;
@@ -36,7 +39,8 @@ export function useTripEditor(openFile: string) {
         if (!live) return;
         const steps = edit.fromTrip(trip);
         setEditing({ trip, steps, history: [], selected: edit.last(steps)?.key ?? null });
-        setSavedJson(JSON.stringify(edit.toTrip(trip, steps)));
+        savedRef.current = JSON.stringify(edit.toTrip(trip, steps));
+        setSavedJson(savedRef.current);
       },
       (e) => live && setLoadError(errorText(e)),
     );
@@ -89,6 +93,7 @@ export function useTripEditor(openFile: string) {
       .then(
         (saved) => {
           fileRef.current = saved.file;
+          savedRef.current = json;
           setFile(saved.file);
           setSavedJson(json);
           setSaveError(null);
@@ -110,15 +115,33 @@ export function useTripEditor(openFile: string) {
     return () => clearTimeout(timer);
   }, [payload, json, dirty, failedJson, routing, saving, save]);
 
-  const latest = useRef({ payload, json, dirty, routing });
+  let unsaved: string | null = null;
+  if (steps) {
+    const short = steps.filter((s) => s.points.length < 2).length;
+    const unrouted = steps.filter((s) => s.points.length >= 2 && !edit.complete(s)).length;
+    const lost = [
+      short && `${short} 段还不到两个点`,
+      unrouted && routeError && `${unrouted} 段的路线没算出来`,
+      dirty && saveError && `改动没能保存：${saveError}`,
+    ].filter(Boolean);
+    if (lost.length) unsaved = `${lost.join("；")}。`;
+    else if (dirty || saving || routing) unsaved = "改动还没保存完。";
+  }
+
+  const latest = useRef({ payload, json, steps });
   useEffect(() => {
-    latest.current = { payload, json, dirty, routing };
+    latest.current = { payload, json, steps };
   });
-  /** Saves now instead of in a second; for leaving the page. */
+  /** Saves now instead of in a second; for leaving the page. Resolves to
+   * whether the file then holds every step and change. */
   const flush = useCallback(async () => {
     await inFlight.current;
-    const { payload, json, dirty, routing } = latest.current;
-    if (payload && dirty && !routing) await save(payload, json);
+    const { payload, json, steps } = latest.current;
+    if (!payload || !steps) return true;
+    // A step waiting for its route may be in the file already; saving
+    // now would drop it.
+    if (!steps.some(edit.needsRoute) && json !== savedRef.current) await save(payload, json);
+    return steps.every(edit.complete) && json === savedRef.current;
   }, [save]);
 
   /** A change to the steps that undo can take back. */
@@ -185,6 +208,7 @@ export function useTripEditor(openFile: string) {
     saving: saving || dirty || routing,
     saveError,
     routeError,
+    unsaved,
     addStep,
     addPoint,
     deleteStep,

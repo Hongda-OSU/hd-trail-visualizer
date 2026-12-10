@@ -1,5 +1,6 @@
 // Typed wrappers around the Rust commands in src-tauri/src/lib.rs.
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { BBox, LngLat, Park, Trip } from "./map/types";
 import type { Routed } from "./tripEdit";
 
@@ -66,6 +67,11 @@ export const api = {
   /** Joins placed points along the park's trails; points farther than `snapMeters` from a trail stay put. */
   route: (parkId: string, points: LngLat[], snapMeters: number) =>
     invoke<Routed>("route", { parkId, points, snapMeters }),
+  /** While set, closing the window or quitting asks the page first, through onCloseRequest. */
+  setUnsaved: (unsaved: boolean) => invoke<void>("set_unsaved", { unsaved }),
+  quitAnyway: () => invoke<void>("quit_anyway"),
+  /** Calls back when the window is closed or the app quit while setUnsaved is on; resolves to stop listening. */
+  onCloseRequest: (f: () => void) => listen("confirm-close", f),
 };
 
 /** A park id back to its OSM id: `way-280173685` → `way/280173685`. */
