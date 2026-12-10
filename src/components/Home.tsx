@@ -1,9 +1,12 @@
+import { useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { day, type ParkSummary } from "../api";
+import { day, km, type ParkSummary, type TripEntry } from "../api";
 import type { Parks } from "../hooks/useParks";
+import { useTrips } from "../hooks/useTrips";
 import { Button, Icon, ui } from "../ui";
 import { colors, layout } from "../tokens.stylex";
 import { DownloadStatus } from "./DownloadStatus";
+import { NewTrip } from "./NewTrip";
 import { ParkSearch } from "./ParkSearch";
 
 const styles = stylex.create({
@@ -59,6 +62,13 @@ const styles = stylex.create({
     paddingInline: 32,
   },
   section: { display: "flex", flexDirection: "column", gap: 14 },
+  sectionHead: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
   h1: { margin: 0, fontSize: 24, fontWeight: 700 },
   h2: { margin: 0, fontSize: 20, fontWeight: 700 },
   empty: {
@@ -71,6 +81,27 @@ const styles = stylex.create({
     borderRadius: 12,
     color: colors.muted,
   },
+  trips: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+    gap: 16,
+  },
+  trip: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 4,
+    paddingBlock: 12,
+    paddingInline: 14,
+    minWidth: 0,
+    textAlign: "left",
+    color: colors.text,
+    cursor: "pointer",
+    borderColor: { default: colors.border, ":hover": colors.accentText },
+  },
+  tripTitle: { fontWeight: 600, fontSize: 15, overflowWrap: "anywhere" },
+  tripSummary: { fontSize: 12, fontWeight: 600, color: colors.accentText },
+  badTrip: { display: "flex", flexDirection: "column", gap: 4, paddingBlock: 12, paddingInline: 14, minWidth: 0 },
+  file: { fontSize: 12, color: colors.muted, overflowWrap: "anywhere" },
   columns: { display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" },
   downloaded: {
     flexGrow: "1",
@@ -107,7 +138,43 @@ const styles = stylex.create({
   status: { flexBasis: "100%" },
 });
 
-export function Home({ parks, onOpenPark }: { parks: Parks; onOpenPark: (p: ParkSummary) => void }) {
+function TripCard({ entry, onOpen }: { entry: TripEntry; onOpen: (file: string) => void }) {
+  if ("error" in entry) {
+    return (
+      <div {...stylex.props(ui.card, styles.badTrip)}>
+        <span {...stylex.props(styles.file)}>{entry.file}</span>
+        <p {...stylex.props(ui.error)}>打不开：{entry.error}</p>
+      </div>
+    );
+  }
+  return (
+    <button onClick={() => onOpen(entry.file)} {...stylex.props(ui.card, styles.trip)}>
+      <span {...stylex.props(styles.tripTitle)}>{entry.title || "（没有标题）"}</span>
+      <span {...stylex.props(ui.note)}>
+        {entry.date} · {entry.parkName}
+      </span>
+      <span {...stylex.props(styles.tripSummary)}>
+        {entry.steps === 0 ? "还没有路线" : `${entry.steps} 段 · 步行 ${km(entry.walkMeters)}`}
+      </span>
+      {entry.parkMissing && <span {...stylex.props(ui.error)}>公园文件不在，打开后可以重新下载</span>}
+    </button>
+  );
+}
+
+export function Home({
+  parks,
+  onOpenPark,
+  onOpenTrip,
+}: {
+  parks: Parks;
+  onOpenPark: (p: ParkSummary) => void;
+  onOpenTrip: (file: string) => void;
+}) {
+  const { trips, listError } = useTrips();
+  const [creating, setCreating] = useState(false);
+  const tripCount = trips.filter((t) => !("error" in t)).length;
+  const noParks = parks.parks.length === 0;
+
   return (
     <div {...stylex.props(styles.root)}>
       <nav aria-label="分区" {...stylex.props(styles.nav)}>
@@ -116,7 +183,7 @@ export function Home({ parks, onOpenPark }: { parks: Parks; onOpenPark: (p: Park
         <a href="#trips" {...stylex.props(styles.navLink)}>
           <Icon name="trips" />
           出行
-          <span {...stylex.props(styles.count)}>0</span>
+          <span {...stylex.props(styles.count)}>{tripCount}</span>
         </a>
         <a href="#parks" {...stylex.props(styles.navLink)}>
           <Icon name="parks" />
@@ -128,10 +195,30 @@ export function Home({ parks, onOpenPark }: { parks: Parks; onOpenPark: (p: Park
       <main {...stylex.props(styles.main)}>
         <div data-tauri-drag-region {...stylex.props(styles.titleBar)} />
         <section id="trips" {...stylex.props(styles.section)}>
-          <h1 {...stylex.props(styles.h1)}>出行</h1>
-          <div {...stylex.props(styles.empty)}>
-            {parks.parks.length === 0 ? "还没有出行。先在下面下载一个公园。" : "还没有出行。点下面的公园打开地图。"}
+          <div {...stylex.props(styles.sectionHead)}>
+            <h1 {...stylex.props(styles.h1)}>出行</h1>
+            <Button
+              variant="primary"
+              disabled={noParks}
+              title={noParks ? "先在下面下载一个公园" : undefined}
+              onClick={() => setCreating(true)}
+            >
+              <Icon name="plus" />
+              新建出行
+            </Button>
           </div>
+          {listError && <p {...stylex.props(ui.error)}>读不到出行列表：{listError}</p>}
+          {trips.length === 0 ? (
+            <div {...stylex.props(styles.empty)}>
+              {noParks ? "还没有出行。先在下面下载一个公园。" : "还没有出行。点「新建出行」开始。"}
+            </div>
+          ) : (
+            <div {...stylex.props(styles.trips)}>
+              {trips.map((t) => (
+                <TripCard key={t.file} entry={t} onOpen={onOpenTrip} />
+              ))}
+            </div>
+          )}
         </section>
 
         <section id="parks" {...stylex.props(styles.section)}>
@@ -168,6 +255,7 @@ export function Home({ parks, onOpenPark }: { parks: Parks; onOpenPark: (p: Park
           </div>
         </section>
       </main>
+      {creating && <NewTrip parks={parks.parks} onCreated={onOpenTrip} onClose={() => setCreating(false)} />}
     </div>
   );
 }

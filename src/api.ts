@@ -1,6 +1,6 @@
 // Typed wrappers around the Rust commands in src-tauri/src/lib.rs.
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { BBox, Park } from "./map/types";
+import type { BBox, Park, Trip } from "./map/types";
 
 export interface Candidate {
   osmId: string;
@@ -21,6 +21,29 @@ export interface ParkSummary {
   fetchedAt: string;
 }
 
+/** One line of the trip list: a trip, or a file that is not a valid trip. */
+export type TripEntry =
+  | {
+      file: string;
+      id: string;
+      parkId: string;
+      parkName: string;
+      date: string;
+      title: string;
+      /** How many steps it has. */
+      steps: number;
+      walkMeters: number;
+      /** The park file is gone; opening the trip offers to download it again. */
+      parkMissing: boolean;
+    }
+  | { file: string; error: string };
+
+/** A trip and the file it is saved in, under `trips/`. */
+export interface TripFile {
+  file: string;
+  trip: Trip;
+}
+
 /** What a download is doing; `attempt` counts rounds over the servers from 1. */
 export type DownloadProgress =
   { kind: "trying"; server: string; attempt: number } | { kind: "waiting"; seconds: number; attempt: number };
@@ -34,13 +57,26 @@ export const api = {
   },
   listParks: () => invoke<ParkSummary[]>("list_parks"),
   loadPark: (id: string) => invoke<Park>("load_park", { id }),
+  listTrips: () => invoke<TripEntry[]>("list_trips"),
+  loadTrip: (file: string) => invoke<Trip>("load_trip", { file }),
+  createTrip: (parkId: string, date: string, title: string) => invoke<TripFile>("create_trip", { parkId, date, title }),
 };
+
+/** A park id back to its OSM id: `way-280173685` → `way/280173685`. */
+export function osmIdOf(parkId: string): string {
+  return parkId.replace("-", "/");
+}
 
 /** Rust commands reject with a plain string. */
 export function errorText(e: unknown): string {
   if (typeof e === "string") return e;
   if (e instanceof Error) return e.message;
   return String(e);
+}
+
+/** Metres as kilometres with one decimal: `11300` → `11.3 km`. */
+export function km(meters: number): string {
+  return `${(meters / 1000).toFixed(1)} km`;
 }
 
 /** A UTC timestamp as the local calendar day: `2026-12-05T05:13:09Z` → `2026-12-04` in Chicago. */

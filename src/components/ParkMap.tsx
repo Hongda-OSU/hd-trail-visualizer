@@ -8,7 +8,8 @@ import { colors, layout } from "../tokens.stylex";
 import { DownloadStatus } from "./DownloadStatus";
 import { MapCanvas } from "./MapCanvas";
 
-const styles = stylex.create({
+/** The layout a map page shares: a toolbar, the map, an attribution footer. */
+export const mapPage = stylex.create({
   root: {
     height: "100%",
     display: "flex",
@@ -31,7 +32,6 @@ const styles = stylex.create({
   title: { display: "flex", flexDirection: "column", minWidth: 0, flexGrow: "1", flexShrink: "1", flexBasis: "auto" },
   name: { fontWeight: 600, fontSize: 15 },
   meta: { fontSize: 12, color: colors.muted },
-  status: { flexGrow: "0", flexShrink: "1", flexBasis: "380px", minWidth: 0 },
   center: {
     flexGrow: "1",
     flexShrink: "1",
@@ -57,6 +57,10 @@ const styles = stylex.create({
   },
 });
 
+const styles = stylex.create({
+  status: { flexGrow: "0", flexShrink: "1", flexBasis: "380px", minWidth: 0 },
+});
+
 export function ParkMap({ summary, parks, onBack }: { summary: ParkSummary; parks: Parks; onBack: () => void }) {
   const [park, setPark] = useState<Park | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,15 +81,15 @@ export function ParkMap({ summary, parks, onBack }: { summary: ParkSummary; park
 
   const current = park ?? summary;
   return (
-    <div {...stylex.props(styles.root)}>
-      <header data-tauri-drag-region {...stylex.props(styles.bar)}>
+    <div {...stylex.props(mapPage.root)}>
+      <header data-tauri-drag-region {...stylex.props(mapPage.bar)}>
         <Button variant="ghost" onClick={onBack}>
           <Icon name="back" />
           出行
         </Button>
-        <div data-tauri-drag-region {...stylex.props(styles.title)}>
-          <span {...stylex.props(styles.name)}>{current.name}</span>
-          <span {...stylex.props(styles.meta)}>
+        <div data-tauri-drag-region {...stylex.props(mapPage.title)}>
+          <span {...stylex.props(mapPage.name)}>{current.name}</span>
+          <span {...stylex.props(mapPage.meta)}>
             {current.osmId} · OSM 数据 {day(current.osmBase)}
           </span>
         </div>
@@ -102,7 +106,7 @@ export function ParkMap({ summary, parks, onBack }: { summary: ParkSummary; park
       {park ? (
         <MapCanvas park={park} />
       ) : (
-        <div {...stylex.props(styles.center)}>
+        <div {...stylex.props(mapPage.center)}>
           {error ? (
             <p {...stylex.props(ui.error)}>打不开这个公园：{error}。可以点右上角「重新下载」。</p>
           ) : (
@@ -110,7 +114,7 @@ export function ParkMap({ summary, parks, onBack }: { summary: ParkSummary; park
           )}
         </div>
       )}
-      <footer {...stylex.props(styles.footer)}>
+      <footer {...stylex.props(mapPage.footer)}>
         <span>
           {current.name} · {current.osmId} · OSM 数据 {day(current.osmBase)}
         </span>

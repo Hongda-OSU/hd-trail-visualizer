@@ -1,5 +1,5 @@
-// The hand-drawn map with zoom and pan. Trackpad: pinch zooms, two
-// fingers pan. Mouse: drag pans.
+// The hand-drawn map, with a trip over it if one is given, and zoom
+// and pan. Trackpad: pinch zooms, two fingers pan. Mouse: drag pans.
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { select } from "d3-selection";
@@ -8,7 +8,7 @@ import { renderBaseMap, trailName } from "../map/basemap";
 import { TrailIndex } from "../map/hit";
 import { expandBBox, makeProjection } from "../map/projection";
 import { crayon } from "../map/styles";
-import type { Park } from "../map/types";
+import type { Park, Trip } from "../map/types";
 import { Icon } from "../ui";
 import { colors, shadows } from "../tokens.stylex";
 
@@ -84,7 +84,7 @@ interface Hover {
   y: number;
 }
 
-export function MapCanvas({ park }: { park: Park }) {
+export function MapCanvas({ park, trip }: { park: Park; trip?: Trip }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const viewRef = useRef<SVGGElement>(null);
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
@@ -119,7 +119,7 @@ export function MapCanvas({ park }: { park: Park }) {
       const z = drawZoom(k);
       let markup = drawings.get(z);
       if (markup === undefined) {
-        markup = renderBaseMap(park, frame, crayon, { zoom: z }).svg;
+        markup = renderBaseMap(park, frame, crayon, { zoom: z, trip }).svg;
         drawings.set(z, markup);
       }
       setDrawing((d) => (d?.zoom === z && d.svg === markup ? d : { zoom: z, svg: markup }));
@@ -157,7 +157,7 @@ export function MapCanvas({ park }: { park: Park }) {
     };
     // `fit` reads only refs and `proj`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [park, frame, proj]);
+  }, [park, frame, proj, trip]);
 
   const zoomBy = (factor: number) => {
     if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.scaleBy, factor);
@@ -182,7 +182,7 @@ export function MapCanvas({ park }: { park: Park }) {
         onMouseMove={onMove}
         onMouseLeave={() => setHover(null)}
         role="img"
-        aria-label={`${park.name} 的手绘地图`}
+        aria-label={trip ? `${trip.title}：${park.name} 的手绘路线图` : `${park.name} 的手绘地图`}
         {...stylex.props(styles.svg)}
       >
         <g ref={viewRef}>
