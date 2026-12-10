@@ -9,7 +9,7 @@ import type { Parks } from "../hooks/useParks";
 import { useTripEditor } from "../hooks/useTripEditor";
 import { crayon } from "../map/styles";
 import type { Park } from "../map/types";
-import { drawable } from "../tripEdit";
+import { canPlace, canTrace, drawable } from "../tripEdit";
 import { Button, Dialog, Icon, ui } from "../ui";
 import { DownloadStatus } from "./DownloadStatus";
 import { MapCanvas, type Mark } from "./MapCanvas";
@@ -63,12 +63,16 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
     return () => window.removeEventListener("keydown", onKey);
   }, [undo]);
 
-  // A step without a line yet shows its points as dots.
+  // A step without a line yet shows its placed points as dots; the map
+  // shows a stroke itself until its line is drawn.
   const marks = useMemo<Mark[]>(
     () =>
-      steps.filter((s) => !drawable(s)).flatMap((s) => s.points.map((at) => ({ at, color: crayon[s.mode].stroke }))),
+      steps
+        .filter((s) => !drawable(s) && s.input === "points")
+        .flatMap((s) => s.points.map((at) => ({ at, color: crayon[s.mode].stroke }))),
     [steps],
   );
+  const current = steps.find((s) => s.key === editor.selected);
 
   const back = async () => {
     if (await flush()) onBack();
@@ -149,7 +153,8 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
                 park={park}
                 trip={editor.drawing ?? undefined}
                 marks={marks}
-                onPick={editor.selected === null ? undefined : editor.addPoint}
+                onPick={current && canPlace(current) ? editor.addPoint : undefined}
+                onStroke={current && canTrace(current) ? editor.addStroke : undefined}
               />
             </div>
             <StepList editor={editor} />

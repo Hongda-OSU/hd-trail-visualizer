@@ -67,6 +67,9 @@ export const api = {
   /** Joins placed points along the park's trails; points farther than `snapMeters` from a trail stay put. */
   route: (parkId: string, points: LngLat[], snapMeters: number) =>
     invoke<Routed>("route", { parkId, points, snapMeters }),
+  /** Snaps a traced line onto the trails it follows; parts farther than `snapMeters` stay as traced. */
+  matchStroke: (parkId: string, stroke: LngLat[], snapMeters: number) =>
+    invoke<Routed>("match_stroke", { parkId, stroke, snapMeters }),
   /** While set, closing the window or quitting asks the page first, through onCloseRequest. */
   setUnsaved: (unsaved: boolean) => invoke<void>("set_unsaved", { unsaved }),
   quitAnyway: () => invoke<void>("quit_anyway"),

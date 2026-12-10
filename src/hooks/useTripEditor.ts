@@ -49,30 +49,36 @@ export function useTripEditor(openFile: string) {
     };
   }, [openFile]);
 
-  // Route replies by the points they were asked for, so undoing back to
-  // points already routed needs no second request.
+  // Route replies by the points the line reaches with them, so undoing
+  // back to points already routed needs no second request.
   const routes = useRef(new WeakMap<LngLat[], Routed>());
   const asked = useRef(new WeakSet<LngLat[]>());
   const parkId = editing?.trip.parkId;
   const steps = editing?.steps;
   useEffect(() => {
     if (!parkId || !steps) return;
-    const apply = (key: number, points: LngLat[], routed: Routed) =>
-      setEditing((ed) => ed && { ...ed, steps: edit.applyRoute(ed.steps, key, points, routed) });
-    for (const s of steps.filter(edit.needsRoute)) {
-      const { key, points } = s;
-      const known = routes.current.get(points);
+    const apply = (key: number, upTo: LngLat[], routed: Routed) =>
+      setEditing((ed) => ed && { ...ed, steps: edit.applyRoute(ed.steps, key, upTo, routed) });
+    for (const s of steps) {
+      const ask = edit.nextRoute(s);
+      if (!ask) continue;
+      const { upTo } = ask;
+      const known = routes.current.get(upTo);
       if (known) {
-        apply(key, points, known);
+        apply(s.key, upTo, known);
         continue;
       }
-      if (asked.current.has(points)) continue;
-      asked.current.add(points);
-      api.route(parkId, points, s.snapM).then(
+      if (asked.current.has(upTo)) continue;
+      asked.current.add(upTo);
+      const reply =
+        ask.kind === "match"
+          ? api.matchStroke(parkId, ask.points, ask.snapM)
+          : api.route(parkId, ask.points, ask.snapM);
+      reply.then(
         (routed) => {
-          routes.current.set(points, routed);
+          routes.current.set(upTo, routed);
           setRouteError(null);
-          apply(key, points, routed);
+          apply(s.key, upTo, routed);
         },
         (e) => setRouteError(errorText(e)),
       );
@@ -170,6 +176,13 @@ export function useTripEditor(openFile: string) {
     },
     [change, editing?.selected],
   );
+  const addStroke = useCallback(
+    (drawn: LngLat[], snapM: number) => {
+      const key = editing?.selected;
+      if (key != null) change((steps) => edit.addStroke(steps, key, drawn, snapM));
+    },
+    [change, editing?.selected],
+  );
   const deleteStep = useCallback((key: number) => change((steps) => edit.deleteStep(steps, key)), [change]);
   const undo = useCallback(() => {
     setEditing((ed) => {
@@ -211,6 +224,7 @@ export function useTripEditor(openFile: string) {
     unsaved,
     addStep,
     addPoint,
+    addStroke,
     deleteStep,
     undo,
     select,

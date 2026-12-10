@@ -1,6 +1,6 @@
 // Editing a trip's steps, as pure functions over immutable arrays so
-// undo can keep old arrays as they were. Nothing here calls Rust:
-// the editor routes walks and applies the result with applyRoute.
+// undo can keep old arrays as they were. Nothing here calls Rust: the
+// editor asks what nextRoute says and applies the reply with applyRoute.
 import { haversine } from "./map/geometry";
 import type { LngLat, Mode, Step, Trip } from "./map/types";
 
@@ -12,6 +12,34 @@ export interface EditStep extends Step {
   snapM: number;
   /** The `points` array `path` was routed for; a walk whose points are newer waits for a route. */
   routedFor?: LngLat[];
+  /** A traced walk's strokes; a traced step read from its file is one stroke. */
+  strokes?: Stroke[];
+}
+
+/**
+ * One stroke of a traced walk. Each snaps on its own, as far as 25
+ * pixels reached when it was drawn, so a stroke drawn again zoomed in
+ * snaps closer, and later strokes leave the line before them alone.
+ */
+export interface Stroke {
+  drawn: LngLat[];
+  snapM: number;
+  /** For a step's first stroke: where the step starts, if it was given a start. */
+  from?: LngLat;
+  /** The step's `points` once this stroke was added. */
+  upTo: LngLat[];
+}
+
+/** What to ask Rust for to bring a walk's line up to more of its points. */
+export interface RouteAsk {
+  /** `route` joins placed points; `match` snaps a stroke. */
+  kind: "route" | "match";
+  points: LngLat[];
+  snapM: number;
+  /** The step's `points` the line reaches once the reply is on. */
+  upTo: LngLat[];
+  /** Whether the reply joins on where the line so far ends, or replaces it. */
+  append: boolean;
 }
 
 /** What a route reply carries. */
@@ -26,11 +54,24 @@ export function last<T>(items: readonly T[]): T | undefined {
   return items[items.length - 1];
 }
 
+/** A reply's start this close to the line's end is the same point. */
+const SAME_M = 0.5;
+/**
+ * A reply that starts this close to the line's end joins it as trail:
+ * the stroke's first point snapped onto the next trail over, a road's
+ * width away, not off the trails.
+ */
+const NEXT_TRAIL_M = 5;
+
 let lastKey = 0;
 export const newKey = () => ++lastKey;
 
 export function fromTrip(trip: Trip): EditStep[] {
-  return trip.steps.map((s) => ({ ...s, key: newKey(), snapM: 0, routedFor: s.points }));
+  return trip.steps.map((s) => {
+    const step: EditStep = { ...s, key: newKey(), snapM: 0, routedFor: s.points };
+    if (s.input === "trace") step.strokes = [{ drawn: s.points, snapM: 0, upTo: s.points }];
+    return step;
+  });
 }
 
 /** A walk whose points changed since it was last routed. */
@@ -41,6 +82,16 @@ export function needsRoute(s: EditStep): boolean {
 /** Drawn on the map: it has a line, even one from before its last point. */
 export function drawable(s: EditStep): boolean {
   return s.path.length >= 2;
+}
+
+/** A walk takes strokes until a second point is placed on it. */
+export function canTrace(s: EditStep): boolean {
+  return s.mode === "walk" && (s.input === "trace" || (s.input === "points" && s.points.length < 2));
+}
+
+/** A step that is not traced or imported takes placed points. */
+export function canPlace(s: EditStep): boolean {
+  return s.input === "points";
 }
 
 /** Goes into the file: two points or more, and a walk routed for all of them. */
@@ -63,7 +114,7 @@ export function addStep(steps: EditStep[], mode: Mode, key: number): EditStep[] 
  */
 export function addPoint(steps: EditStep[], key: number, at: LngLat, snapM: number): EditStep[] {
   return steps.map((s) => {
-    if (s.key !== key) return s;
+    if (s.key !== key || !canPlace(s)) return s;
     if (s.mode === "drive") {
       const points = s.points.length < 2 ? [...s.points, at] : [s.points[0], at];
       const meters = points.length === 2 ? haversine(points[0], points[1]) : 0;
@@ -73,12 +124,70 @@ export function addPoint(steps: EditStep[], key: number, at: LngLat, snapM: numb
   });
 }
 
-/** Puts a route reply on step `key`, unless its points changed since the request. */
-export function applyRoute(steps: EditStep[], key: number, points: LngLat[], routed: Routed): EditStep[] {
+/**
+ * Adds a stroke to walk `key`, which becomes a traced step if nothing
+ * was placed on it but its start. The first stroke starts from that
+ * start; each later one from where the line so far ends.
+ */
+export function addStroke(steps: EditStep[], key: number, drawn: LngLat[], snapM: number): EditStep[] {
   return steps.map((s) => {
-    if (s.key !== key || s.points !== points) return s;
-    const next: EditStep = { ...s, path: routed.path, meters: routed.meters, routedFor: points };
-    if (routed.freeRanges.length) next.freeRanges = routed.freeRanges;
+    if (s.key !== key || !canTrace(s) || drawn.length < 2) return s;
+    const strokes = s.strokes ?? [];
+    const points = [...s.points, ...drawn];
+    const stroke: Stroke = { drawn, snapM, upTo: points };
+    if (!strokes.length && s.points.length) stroke.from = s.points[0];
+    return { ...s, input: "trace", points, strokes: [...strokes, stroke], snapM: Math.max(s.snapM, snapM) };
+  });
+}
+
+/** What walk `s` waits for: its placed points joined, or its next stroke snapped; strokes go one at a time. */
+export function nextRoute(s: EditStep): RouteAsk | null {
+  if (!needsRoute(s)) return null;
+  if (!s.strokes) return { kind: "route", points: s.points, snapM: s.snapM, upTo: s.points, append: false };
+  const i = s.strokes.findIndex((st) => st.upTo === s.routedFor) + 1;
+  const stroke = s.strokes[i];
+  const from = i === 0 ? stroke.from : last(s.path);
+  return {
+    kind: "match",
+    points: from ? [from, ...stroke.drawn] : stroke.drawn,
+    snapM: stroke.snapM,
+    upTo: stroke.upTo,
+    append: i > 0,
+  };
+}
+
+/** The line so far with `run` joined on at its end; a wider gap between them is a free line, as Rust joins runs. */
+function joinRun(s: EditStep, run: Routed): Routed {
+  const path = [...s.path];
+  const free = (s.freeRanges ?? []).map(([a, b]): [number, number] => [a, b]);
+  let meters = s.meters + run.meters;
+  const addFree = (a: number, b: number) => {
+    const prev = last(free);
+    if (prev && prev[1] === a) prev[1] = b;
+    else free.push([a, b]);
+  };
+  const end = last(path);
+  const [first, ...rest] = run.path;
+  const gap = end ? haversine(end, first) : 0;
+  if (!end || gap > SAME_M) {
+    path.push(first);
+    meters += Math.round(gap);
+    if (gap > NEXT_TRAIL_M) addFree(path.length - 2, path.length - 1);
+  }
+  const offset = path.length - 1;
+  path.push(...rest);
+  for (const [a, b] of run.freeRanges) addFree(a + offset, b + offset);
+  return { path, meters, freeRanges: free };
+}
+
+/** Puts a route reply on step `key`, unless the step no longer waits for the points it was asked for. */
+export function applyRoute(steps: EditStep[], key: number, upTo: LngLat[], routed: Routed): EditStep[] {
+  return steps.map((s) => {
+    const ask = s.key === key ? nextRoute(s) : null;
+    if (!ask || ask.upTo !== upTo) return s;
+    const line = ask.append ? joinRun(s, routed) : routed;
+    const next: EditStep = { ...s, path: line.path, meters: line.meters, routedFor: upTo };
+    if (line.freeRanges.length) next.freeRanges = line.freeRanges;
     else delete next.freeRanges;
     return next;
   });

@@ -3,11 +3,15 @@ import type { LngLat, Trip } from "./map/types";
 import {
   addPoint,
   addStep,
+  addStroke,
   applyRoute,
+  canPlace,
+  canTrace,
   complete,
   deleteStep,
   fromTrip,
   needsRoute,
+  nextRoute,
   setNote,
   toTrip,
   undoTo,
@@ -86,6 +90,72 @@ describe("applyRoute", () => {
     const again = addPoint(free, 1, A, 10);
     const none = applyRoute(again, 1, again[0].points, { path: [A, B, C, A], meters: 4000, freeRanges: [] });
     expect(none[0]).not.toHaveProperty("freeRanges");
+  });
+});
+
+describe("tracing", () => {
+  const D: LngLat = [-86.22, 39.16];
+  const E: LngLat = [-86.21, 39.15];
+  /** Applies what Rust would answer to step 1's next ask. */
+  const reply = (steps: EditStep[], path: LngLat[], meters: number, freeRanges: [number, number][] = []) =>
+    applyRoute(steps, 1, nextRoute(steps[0])!.upTo, { path, meters, freeRanges });
+
+  it("lets a walk be traced or placed until a second point is placed", () => {
+    const fresh = addStep(routedWalk(9), "walk", 1).filter((s) => s.key === 1);
+    expect(canTrace(fresh[0]) && canPlace(fresh[0])).toBe(true);
+    const placed = addPoint(fresh, 1, C, 10);
+    expect(canTrace(placed[0])).toBe(false);
+    expect(addStroke(placed, 1, [C, D], 10)).toEqual(placed);
+    const traced = addStroke(fresh, 1, [C, D], 10);
+    expect(traced[0]).toMatchObject({ input: "trace", points: [B, C, D] });
+    expect(canPlace(traced[0])).toBe(false);
+    expect(addPoint(traced, 1, E, 10)).toEqual(traced);
+    expect(canTrace(addStep([], "drive", 1)[0])).toBe(false);
+  });
+
+  it("snaps the first stroke from the step's start and later ones from the line's end", () => {
+    const fresh = addStep(routedWalk(9), "walk", 1).filter((s) => s.key === 1);
+    const one = addStroke(fresh, 1, [C, D], 10);
+    expect(nextRoute(one[0])).toMatchObject({ kind: "match", points: [B, C, D], snapM: 10, append: false });
+    const two = addStroke(one, 1, [D, E], 4);
+    // The second waits for the first, whose end it starts from.
+    expect(nextRoute(two[0])!.upTo).toBe(one[0].points);
+    const first = reply(two, [B, C, [-86.22, 39.1601]], 900);
+    expect(nextRoute(first[0])).toMatchObject({ points: [[-86.22, 39.1601], D, E], snapM: 4, append: true });
+    const both = reply(first, [[-86.22, 39.1601], E], 1200);
+    expect(both[0]).toMatchObject({ path: [B, C, [-86.22, 39.1601], E], meters: 2100 });
+    expect(complete(both[0])).toBe(true);
+  });
+
+  it("joins free lines on, and a reply that starts apart with a free line", () => {
+    const fresh = addStep([], "walk", 1);
+    const first = reply(addStroke(fresh, 1, [A, B], 10), [A, B], 100, [[0, 1]]);
+    const next = addStroke(first, 1, [B, C], 10);
+    // Starts at B: the free line A–B runs on into the reply's.
+    const free = reply(next, [B, C, D], 300, [[0, 1]]);
+    expect(free[0]).toMatchObject({ path: [A, B, C, D], meters: 400, freeRanges: [[0, 2]] });
+    // Starts a road's width off: joins as trail.
+    const near: LngLat = [D[0] + 0.00003, D[1]];
+    const beside = reply(addStroke(free, 1, [D, E], 10), [near, E], 500);
+    expect(beside[0]).toMatchObject({ path: [A, B, C, D, near, E], meters: 903, freeRanges: [[0, 2]] });
+    // Starts 2 km off: a free line bridges the gap and counts.
+    const apart = reply(addStroke(free, 1, [D, E], 10), [C, E], 500);
+    expect(apart[0].path).toEqual([A, B, C, D, C, E]);
+    expect(apart[0].freeRanges).toEqual([
+      [0, 2],
+      [3, 4],
+    ]);
+    expect(apart[0].meters).toBeGreaterThan(900 + 1000);
+  });
+
+  it("goes on from the line read from a file", () => {
+    const [read] = fromTrip({
+      ...trip,
+      steps: [{ mode: "walk", input: "trace", points: [A, B], path: [A, C, B], meters: 3000 }],
+    });
+    expect(nextRoute(read)).toBeNull();
+    const more = addStroke([read], read.key, [B, D], 10);
+    expect(nextRoute(more[0])).toMatchObject({ points: [B, B, D], append: true });
   });
 });
 

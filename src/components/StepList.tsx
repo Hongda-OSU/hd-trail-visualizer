@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { km } from "../api";
 import type { TripEditor } from "../hooks/useTripEditor";
-import { drawable, needsRoute, walkMeters, type EditStep } from "../tripEdit";
+import { canPlace, canTrace, drawable, needsRoute, walkMeters, type EditStep } from "../tripEdit";
 import { Button, Icon, ui } from "../ui";
 import { colors } from "../tokens.stylex";
 
@@ -121,7 +121,18 @@ function stepText(s: EditStep): string {
   if (needsRoute(s)) return `${MODE[s.mode]} · 正在连线…`;
   if (drawable(s)) return `${MODE[s.mode]} · ${km(s.meters)}`;
   if (s.mode === "drive") return `开车 · 在地图上点${s.points.length ? "终点" : "起点"}`;
-  return `步行 · 在地图上点${s.points.length ? "下一个地方" : "起点"}`;
+  return `步行 · 在地图上描线，或点${s.points.length ? "下一个地方" : "起点"}`;
+}
+
+/** How to draw the selected step, numbered `n` if it has a line. */
+function hint(s: EditStep | undefined, n: number | null): string {
+  if (!s) return "点下面的「+ 步行」或「+ 开车」开始画。";
+  const which = n ? `第 ${n} 段` : "新的一段";
+  const pan = "按住空格可以拖动地图。";
+  if (canTrace(s) && canPlace(s)) return `在地图上按住拖动，沿步道描出${which}；也可以依次点下经过的地方。${pan}`;
+  if (canTrace(s)) return `按住拖动接着描${which}，⌘Z 撤掉上一笔。${pan}`;
+  if (canPlace(s)) return `在地图上点一下，给${which}加一个点。`;
+  return "";
 }
 
 export function StepList({ editor }: { editor: TripEditor }) {
@@ -168,11 +179,7 @@ export function StepList({ editor }: { editor: TripEditor }) {
         <h2 {...stylex.props(styles.h2)}>路线 · {n} 段</h2>
         <span {...stylex.props(styles.total)}>步行 {km(walkMeters(steps))}</span>
       </div>
-      <p {...stylex.props(ui.note, styles.hint)}>
-        {at < 0
-          ? "点下面的「+ 步行」或「+ 开车」开始画。"
-          : `在地图上点一下，给${numbers[at] ? `第 ${numbers[at]} 段` : "新的一段"}加一个点。`}
-      </p>
+      <p {...stylex.props(ui.note, styles.hint)}>{hint(steps[at], numbers[at])}</p>
 
       <ol {...stylex.props(styles.list)}>
         {steps.map((s, i) => (

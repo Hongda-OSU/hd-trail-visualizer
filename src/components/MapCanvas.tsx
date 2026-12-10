@@ -1,7 +1,8 @@
 // The hand-drawn map, with a trip over it if one is given, and zoom
-// and pan. Trackpad: pinch zooms, two fingers pan. Mouse: drag pans;
-// a click without a drag places a point when `onPick` is given.
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+// and pan. Trackpad: pinch zooms, two fingers pan. Mouse: drag pans,
+// or draws a stroke when `onStroke` is given, and then pans with Space
+// held; a click without a drag places a point when `onPick` is given.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { select } from "d3-selection";
 import { zoom, zoomIdentity, zoomTransform, type D3ZoomEvent, type ZoomBehavior } from "d3-zoom";
@@ -21,6 +22,8 @@ const MAX_ZOOM = 4;
 const PICK_PX = 25;
 /** A press that moves less than this is still a click. */
 const CLICK_PX = 4;
+/** A stroke keeps a point once the pointer is this far from the last one kept. */
+const STROKE_STEP_PX = 2;
 
 /** How long zooming must stop before the map is redrawn, so a run of clicks redraws once. */
 const REDRAW_DELAY_MS = 150;
@@ -62,6 +65,7 @@ const styles = stylex.create({
   },
   svg: { display: "block", width: "100%", height: "100%", cursor: "grab" },
   picking: { cursor: "crosshair" },
+  panning: { cursor: "grab" },
   tip: {
     position: "absolute",
     pointerEvents: "none",
@@ -112,12 +116,15 @@ export function MapCanvas({
   trip,
   marks = [],
   onPick,
+  onStroke,
 }: {
   park: Park;
   trip?: TripDrawing;
   marks?: Mark[];
   /** Called with where a click landed and how far, in metres, it may snap. */
   onPick?: (at: LngLat, snapM: number) => void;
+  /** Called with a line drawn by dragging and how far, in metres, it may snap. */
+  onStroke?: (drawn: LngLat[], snapM: number) => void;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const viewRef = useRef<SVGGElement>(null);
@@ -125,6 +132,14 @@ export function MapCanvas({
   const [hover, setHover] = useState<Hover | null>(null);
   const [drawing, setDrawing] = useState<{ zoom: number; svg: string } | null>(null);
   const tripRef = useRef(trip);
+  // Read by the zoom behaviour, which is set up once per park.
+  const tracing = useRef(false);
+  const space = useRef(false);
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  // The stroke being drawn, or just drawn and not yet on the map, in zoom 1's pixels.
+  const [stroke, setStroke] = useState<[number, number][] | null>(null);
+  // A drawn stroke ends in a click, which must not place a point.
+  const strokeEnded = useRef(false);
   // The drawings of `trip` at each zoom drawn so far.
   const drawn = useRef<{ trip?: TripDrawing; byZoom: Map<number, string> }>({ byZoom: new Map() });
 
@@ -172,7 +187,12 @@ export function MapCanvas({
       .scaleExtent([fitK * 0.8, MAX_ZOOM])
       .clickDistance(CLICK_PX)
       // Wheel events zoom only when pinching (ctrlKey); scrolling pans below.
-      .filter((e: Event) => (e.type === "wheel" ? (e as WheelEvent).ctrlKey : !(e as MouseEvent).button))
+      // A drag draws instead when tracing, unless Space is held.
+      .filter((e: Event) =>
+        e.type === "wheel"
+          ? (e as WheelEvent).ctrlKey
+          : !(e as MouseEvent).button && (space.current || !tracing.current),
+      )
       .on("zoom", (e: D3ZoomEvent<SVGSVGElement, unknown>) => {
         viewRef.current?.setAttribute("transform", e.transform.toString());
         setHover(null);
@@ -202,13 +222,49 @@ export function MapCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [park, frame, proj, drawAt]);
 
-  // An edited trip redraws where the map is now, without refitting it.
+  // An edited trip redraws where the map is now, without refitting it;
+  // a stroke just drawn shows until then.
   useLayoutEffect(() => {
     tripRef.current = trip;
     if (sameDrawing(drawn.current.trip, trip)) return;
     drawn.current = { trip, byZoom: new Map() };
     drawAt(zoomTransform(svgRef.current!).k);
+    setStroke(null);
   }, [trip, drawAt]);
+
+  useLayoutEffect(() => {
+    tracing.current = !!onStroke;
+  }, [onStroke]);
+
+  // Space held with the pointer over the map pans it; elsewhere, and in
+  // a text box, Space does what it always does.
+  const overMap = useRef(false);
+  useEffect(() => {
+    const typing = (e: KeyboardEvent) => e.target instanceof Element && !!e.target.closest("input, textarea, select");
+    const hold = (held: boolean) => {
+      space.current = held;
+      setSpaceHeld(held);
+    };
+    const down = (e: KeyboardEvent) => {
+      if (e.key !== " " || typing(e) || !overMap.current) return;
+      e.preventDefault();
+      if (!space.current) hold(true);
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.key !== " " || !space.current) return;
+      e.preventDefault();
+      hold(false);
+    };
+    const blur = () => space.current && hold(false);
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", blur);
+    };
+  }, []);
 
   const zoomBy = (factor: number) => {
     if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.scaleBy, factor);
@@ -217,11 +273,50 @@ export function MapCanvas({
     if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.transform, fit().t);
   };
 
-  const onClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (!onPick) return;
+  /** Where a pointer event is, in zoom 1's pixels. */
+  const mapPoint = (e: { clientX: number; clientY: number }): [number, number] => {
     const rect = svgRef.current!.getBoundingClientRect();
-    const t = zoomTransform(svgRef.current!);
-    onPick(proj.invert(t.invert([e.clientX - rect.left, e.clientY - rect.top])), PICK_PX / (proj.pxPerM * t.k));
+    return zoomTransform(svgRef.current!).invert([e.clientX - rect.left, e.clientY - rect.top]);
+  };
+  const snapM = () => PICK_PX / (proj.pxPerM * zoomTransform(svgRef.current!).k);
+
+  const onClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (strokeEnded.current) {
+      strokeEnded.current = false;
+      return;
+    }
+    if (onPick) onPick(proj.invert(mapPoint(e)), snapM());
+  };
+
+  // Draws a stroke while the button is down, anywhere in the window.
+  const onMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
+    strokeEnded.current = false;
+    if (e.button || !onStroke || space.current) return;
+    setStroke(null);
+    const start = [e.clientX, e.clientY];
+    let points = [mapPoint(e)];
+    let drawing = false;
+    const add = (ev: MouseEvent) => {
+      const p = mapPoint(ev);
+      const [x, y] = points[points.length - 1];
+      if (Math.hypot(p[0] - x, p[1] - y) * zoomTransform(svgRef.current!).k < STROKE_STEP_PX) return;
+      points = [...points, p];
+      setStroke(points);
+    };
+    const move = (ev: MouseEvent) => {
+      drawing ||= Math.hypot(ev.clientX - start[0], ev.clientY - start[1]) >= CLICK_PX;
+      if (drawing) add(ev);
+    };
+    const up = (ev: MouseEvent) => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      if (!drawing) return;
+      add(ev);
+      strokeEnded.current = true;
+      if (points.length > 1) onStroke(points.map(proj.invert), snapM());
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
   };
 
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -238,11 +333,16 @@ export function MapCanvas({
       <svg
         ref={svgRef}
         onClick={onClick}
+        onMouseDown={onMouseDown}
         onMouseMove={onMove}
-        onMouseLeave={() => setHover(null)}
+        onMouseEnter={() => (overMap.current = true)}
+        onMouseLeave={() => {
+          overMap.current = false;
+          setHover(null);
+        }}
         role="img"
         aria-label={`${park.name} 的手绘地图`}
-        {...stylex.props(styles.svg, onPick && styles.picking)}
+        {...stylex.props(styles.svg, (onPick || onStroke) && styles.picking, spaceHeld && styles.panning)}
       >
         <g ref={viewRef}>
           {drawing && <g transform={`scale(${1 / drawing.zoom})`} dangerouslySetInnerHTML={{ __html: drawing.svg }} />}
@@ -253,6 +353,18 @@ export function MapCanvas({
               stroke={crayon.walk.stroke}
               strokeOpacity={0.55}
               strokeWidth={5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {stroke && (
+            <polyline
+              points={stroke.map((p) => p.join(",")).join(" ")}
+              fill="none"
+              stroke={crayon.walk.stroke}
+              strokeOpacity={0.7}
+              strokeWidth={3}
               strokeLinecap="round"
               strokeLinejoin="round"
               vectorEffect="non-scaling-stroke"
