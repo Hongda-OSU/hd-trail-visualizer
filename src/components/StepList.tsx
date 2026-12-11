@@ -8,6 +8,7 @@ import { errorText, km } from "../api";
 import type { TripEditor } from "../hooks/useTripEditor";
 import { canPlace, canTrace, drawable, needsRoute, walkMeters, type EditStep } from "../tripEdit";
 import { canErase } from "../tripErase";
+import { canRedraw } from "../tripRedraw";
 import { canSplit } from "../tripSplit";
 import { Button, Dialog, Icon, ui } from "../ui";
 import { colors } from "../tokens.stylex";
@@ -150,11 +151,13 @@ function hint(editor: TripEditor, s: EditStep | undefined, n: number | null): st
     return `在${which}上按住拖过要去掉的点，剩下的点重新连线；按 Esc 退出橡皮擦。${pan}`;
   if (editor.erasing)
     return `在${which}上按住拖过要擦掉的部分，或在多出来的小岔上点一下；两头会沿步道接上。按 Esc 退出橡皮擦。${pan}`;
+  if (editor.redrawing)
+    return `放大地图，从${which}的路线上一点起笔，沿你走的步道描到路线上另一点，这一笔换掉两点之间的路线；按 Esc 退出。${pan}`;
   if (canTrace(s) && canPlace(s)) return `在地图上按住拖动，沿步道描出${which}；也可以依次点下经过的地方。${pan}`;
   if (canTrace(s)) return `按住拖动接着描${which}，⌘Z 撤掉上一笔。${pan}`;
   if (canPlace(s)) return `在地图上点一下，给${which}加一个点${s.points.length ? "；拖动圆点可以移动它" : ""}。`;
   if (s.input === "gpx")
-    return `${which}是导入的 GPX 轨迹，不能拖点或描线；点剪刀可以把它拆成两段，要换就删掉它再导入一次。`;
+    return `${which}是导入的 GPX 轨迹，不能拖点或接着描；可以用剪刀拆开、橡皮擦掉一部分、铅笔重描一部分。`;
   return "";
 }
 
@@ -259,7 +262,7 @@ export function StepList({ editor }: { editor: TripEditor }) {
                   aria-pressed={editor.splitting}
                   onClick={(e) => {
                     e.stopPropagation();
-                    editor.toggleSplit(s.key);
+                    editor.toggleTool("split", s.key);
                   }}
                 >
                   <Icon name="scissors" />
@@ -272,10 +275,23 @@ export function StepList({ editor }: { editor: TripEditor }) {
                   aria-pressed={editor.erasing}
                   onClick={(e) => {
                     e.stopPropagation();
-                    editor.toggleErase(s.key);
+                    editor.toggleTool("erase", s.key);
                   }}
                 >
                   <Icon name="eraser" />
+                </Button>
+              )}
+              {s.key === selected && canRedraw(s) && (
+                <Button
+                  variant={editor.redrawing ? "accent" : "ghost"}
+                  aria-label={`重描第 ${numbers[i]} 段的一部分`}
+                  aria-pressed={editor.redrawing}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    editor.toggleTool("redraw", s.key);
+                  }}
+                >
+                  <Icon name="pencil" />
                 </Button>
               )}
               <Button

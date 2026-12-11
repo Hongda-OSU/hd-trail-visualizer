@@ -9,6 +9,7 @@ import type { LngLat, Mode, Pin, Trip } from "../map/types";
 import * as edit from "../tripEdit";
 import type { EditStep, Routed } from "../tripEdit";
 import { canErase, eraseLine, erasePoints, JOIN_SNAP_M, planErase } from "../tripErase";
+import { canRedraw, planRedraw, redrawLine } from "../tripRedraw";
 import { splitStep } from "../tripSplit";
 
 const SAVE_DELAY_MS = 1000;
@@ -19,13 +20,12 @@ interface Snapshot {
   pins: Pin[];
 }
 
-/** What the map edits: a step, a pin, a pin about to be placed, a walk about to be split, or a walk being rubbed out. */
+/** What the map does to a walk: split it at a click, rub part of it out, or trace part of it again. */
+type Tool = "split" | "erase" | "redraw";
+
+/** What the map edits: a step, a pin, a pin about to be placed, or a walk under a tool. */
 type Selection =
-  | { kind: "step"; key: number }
-  | { kind: "pin"; id: string }
-  | { kind: "newPin" }
-  | { kind: "split"; key: number }
-  | { kind: "erase"; key: number };
+  { kind: "step"; key: number } | { kind: "pin"; id: string } | { kind: "newPin" } | { kind: Tool; key: number };
 
 interface Editing {
   /** Everything but the steps, with the pins as they are now; its own `steps` are the ones it was opened with. */
@@ -51,8 +51,7 @@ const withSnapshot = (ed: Editing, next: Snapshot): Editing => ({
 function settle(ed: Editing, wanted: Selection | null): Editing {
   const there =
     !wanted ||
-    ((wanted.kind === "step" || wanted.kind === "split" || wanted.kind === "erase") &&
-      ed.steps.some((s) => s.key === wanted.key)) ||
+    ("key" in wanted && ed.steps.some((s) => s.key === wanted.key)) ||
     (wanted.kind === "pin" && ed.trip.pins.some((p) => p.id === wanted.id)) ||
     wanted.kind === "newPin";
   const last = edit.last(ed.steps);
@@ -224,10 +223,10 @@ export function useTripEditor(openFile: string) {
   }, []);
 
   const selection = editing?.selection ?? null;
-  const stepKey =
-    selection?.kind === "step" || selection?.kind === "split" || selection?.kind === "erase" ? selection.key : null;
+  const stepKey = selection && "key" in selection ? selection.key : null;
   const splitKey = selection?.kind === "split" ? selection.key : null;
   const eraseKey = selection?.kind === "erase" ? selection.key : null;
+  const redrawKey = selection?.kind === "redraw" ? selection.key : null;
   const pinId = selection?.kind === "pin" ? selection.id : null;
 
   const addStep = useCallback(
@@ -268,13 +267,13 @@ export function useTripEditor(openFile: string) {
     [changeSteps, parkId],
   );
 
-  /** The next click on walk `key`'s line splits it there; called again, it stops waiting. */
-  const toggleSplit = useCallback(
-    (key: number) =>
+  /** The map uses `tool` on walk `key` until this is called again with them, or `cancelPick`. */
+  const toggleTool = useCallback(
+    (tool: Tool, key: number) =>
       setEditing((ed) => {
         if (!ed) return ed;
-        const on = ed.selection?.kind === "split" && ed.selection.key === key;
-        return { ...ed, selection: { kind: on ? "step" : "split", key } };
+        const on = ed.selection?.kind === tool && ed.selection.key === key;
+        return { ...ed, selection: on ? { kind: "step", key } : { kind: tool, key } };
       }),
     [],
   );
@@ -286,16 +285,6 @@ export function useTripEditor(openFile: string) {
       changeSteps((steps) => splitStep(steps, splitKey, at, withinM, second), { kind: "step", key: second });
     },
     [changeSteps, splitKey],
-  );
-  /** Walk `key` is rubbed out where the map is dragged or clicked, until this is called again. */
-  const toggleErase = useCallback(
-    (key: number) =>
-      setEditing((ed) => {
-        if (!ed) return ed;
-        const on = ed.selection?.kind === "erase" && ed.selection.key === key;
-        return { ...ed, selection: { kind: on ? "step" : "erase", key } };
-      }),
-    [],
   );
   /**
    * Rubs out what of the walk being erased lies within `radiusM` of
@@ -322,13 +311,37 @@ export function useTripEditor(openFile: string) {
     },
     [changeSteps, eraseKey, parkId],
   );
-  /** Stops waiting for a click to split a walk or place a pin, and stops rubbing out. */
+  /**
+   * Puts `drawn`, traced zoomed in over the walk being redrawn from a
+   * point on its line to another, in place of the line between, snapped
+   * as far as `snapM`. Both ends must be within half that of the line,
+   * else nothing changes.
+   */
+  const redrawAlong = useCallback(
+    async (drawn: LngLat[], snapM: number) => {
+      const s = latest.current.steps?.find((o) => o.key === redrawKey);
+      if (!parkId || !s || !canRedraw(s)) return;
+      const plan = planRedraw(s, drawn, snapM / 2);
+      if (!plan) return;
+      let snapped: Routed;
+      try {
+        snapped = await api.matchStroke(parkId, plan.stroke, snapM);
+      } catch (e) {
+        setRouteError(errorText(e));
+        return;
+      }
+      setRouteError(null);
+      changeSteps((steps) => redrawLine(steps, s.key, s.path, plan, snapped));
+    },
+    [changeSteps, redrawKey, parkId],
+  );
+  /** Stops waiting for a click to place a pin, and puts away any tool. */
   const cancelPick = useCallback(
     () =>
       setEditing((ed) => {
         const now = ed?.selection;
         if (!ed || !now) return ed;
-        if (now.kind === "split" || now.kind === "erase") return { ...ed, selection: { kind: "step", key: now.key } };
+        if (now.kind !== "step" && "key" in now) return { ...ed, selection: { kind: "step", key: now.key } };
         if (now.kind !== "newPin") return ed;
         const last = edit.last(ed.steps);
         return { ...ed, selection: last ? { kind: "step", key: last.key } : null };
@@ -405,6 +418,7 @@ export function useTripEditor(openFile: string) {
     placingPin: selection?.kind === "newPin",
     splitting: splitKey != null,
     erasing: eraseKey != null,
+    redrawing: redrawKey != null,
     drawing,
     canUndo: !!editing?.history.length,
     saving: saving || dirty || routing,
@@ -417,10 +431,10 @@ export function useTripEditor(openFile: string) {
     dragPoint,
     deleteStep,
     importGpx,
-    toggleSplit,
+    toggleTool,
     splitAt,
-    toggleErase,
     eraseAlong,
+    redrawAlong,
     cancelPick,
     startPin,
     addPin,

@@ -75,7 +75,7 @@ export interface Erasure {
 }
 
 /** The point `m` metres along `path`, whose points are `along` metres from its start. */
-function pointAt(path: LngLat[], along: number[], m: number): LngLat {
+export function pointAt(path: LngLat[], along: number[], m: number): LngLat {
   if (m <= 0) return path[0];
   let lo = 0;
   let hi = along.length - 1;
@@ -146,20 +146,20 @@ export function planErase(s: EditStep, track: LngLat[], radiusM: number): Erasur
 }
 
 /** A point of a line being put together: whether the line from it to the next point is free, and whether it came from a join. */
-interface Node {
+export interface Node {
   p: LngLat;
   free: boolean;
   joined: boolean;
 }
 
 /** `path` as nodes, with the free lines of `freeRanges`. */
-function nodesOf(path: LngLat[], freeRanges: [number, number][] = [], joined = false): Node[] {
+export function nodesOf(path: LngLat[], freeRanges: [number, number][] = [], joined = false): Node[] {
   const free = path.map((_, i) => freeRanges.some(([a, b]) => a <= i && i < b));
   return path.map((p, i) => ({ p, free: free[i], joined }));
 }
 
 /** The part of the line through `nodes` from `from` to `to` metres along it. */
-function slice(nodes: Node[], along: number[], from: number, to: number): Node[] {
+export function slice(nodes: Node[], along: number[], from: number, to: number): Node[] {
   const path = nodes.map((n) => n.p);
   // The segment each end lies on: the last point at or before it.
   const seg = (m: number) => {
@@ -175,7 +175,7 @@ function slice(nodes: Node[], along: number[], from: number, to: number): Node[]
 }
 
 /** `nodes` without points that repeat the one before them. */
-function dedupe(nodes: Node[]): Node[] {
+export function dedupe(nodes: Node[]): Node[] {
   const out: Node[] = [];
   for (const n of nodes) {
     const prev = out[out.length - 1];
@@ -188,7 +188,7 @@ function dedupe(nodes: Node[]): Node[] {
 }
 
 /** Puts `next` on after `line`: they meet, or a free line joins them. */
-function join(line: Node[], next: Node[]) {
+export function join(line: Node[], next: Node[]) {
   const end = line[line.length - 1];
   if (!end) return void line.push(...next);
   if (haversine(end.p, next[0].p) <= MEET_M) {
@@ -225,7 +225,7 @@ function retraceAround(path: LngLat[], along: number[], m: number): number {
  * a side path was rubbed out short of where it leaves the line, the
  * join goes in and comes back out the way the line left.
  */
-function dropRetraces(nodes: Node[]): Node[] {
+export function dropRetraces(nodes: Node[]): Node[] {
   for (;;) {
     const path = nodes.map((n) => n.p);
     const along = distances(path);
@@ -290,19 +290,22 @@ export function eraseLine(
       join(line, slice(nodes, along, a, b));
     });
     line = dropRetraces(dedupe(line));
-    if (line.length < 2) return s;
-
-    const next: EditStep = { ...s, path: line.map((n) => n.p) };
-    next.meters = Math.round(distances(next.path)[next.path.length - 1]);
-    const freeRanges: [number, number][] = [];
-    line.forEach((n, i) => {
-      if (!n.free || i === line.length - 1) return;
-      const prev = freeRanges[freeRanges.length - 1];
-      if (prev && prev[1] === i) prev[1] = i + 1;
-      else freeRanges.push([i, i + 1]);
-    });
-    if (freeRanges.length) next.freeRanges = freeRanges;
-    else delete next.freeRanges;
-    return next;
+    return line.length < 2 ? s : withLine(s, line);
   });
+}
+
+/** Walk `s` with the line through `line` in place of its own, and its length. */
+export function withLine(s: EditStep, line: Node[]): EditStep {
+  const next: EditStep = { ...s, path: line.map((n) => n.p) };
+  next.meters = Math.round(distances(next.path)[next.path.length - 1]);
+  const freeRanges: [number, number][] = [];
+  line.forEach((n, i) => {
+    if (!n.free || i === line.length - 1) return;
+    const prev = freeRanges[freeRanges.length - 1];
+    if (prev && prev[1] === i) prev[1] = i + 1;
+    else freeRanges.push([i, i + 1]);
+  });
+  if (freeRanges.length) next.freeRanges = freeRanges;
+  else delete next.freeRanges;
+  return next;
 }

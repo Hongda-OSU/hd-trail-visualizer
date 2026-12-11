@@ -154,8 +154,12 @@ export function MapCanvas({
   marks?: Mark[];
   /** Called with where a click landed and how far, in metres, it may snap. */
   onPick?: (at: LngLat, snapM: number) => void;
-  /** Called with a line drawn by dragging and how far, in metres, it may snap. */
-  onStroke?: (drawn: LngLat[], snapM: number) => void;
+  /**
+   * Called with a line drawn by dragging and how far, in metres, it may
+   * snap; the line shows until the trip's lines change, or until the
+   * returned promise settles.
+   */
+  onStroke?: (drawn: LngLat[], snapM: number) => void | Promise<void>;
   handles?: Handle[];
   /** Called with handle `i`, where it is dragged to and how far it may snap, once a frame; `done` as it is let go. */
   onDragHandle?: (i: number, at: LngLat, snapM: number, done: boolean) => void;
@@ -408,7 +412,10 @@ export function MapCanvas({
       if (!drawing) return;
       add(ev);
       swallowClick();
-      if (points.length > 1) onStroke(points.map(proj.invert), snapM(STROKE_PICK_PX));
+      if (points.length < 2) return;
+      const shown = points;
+      const done = onStroke(points.map(proj.invert), snapM(STROKE_PICK_PX));
+      if (done) void done.finally(() => setStroke((now) => (now === shown ? null : now)));
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);

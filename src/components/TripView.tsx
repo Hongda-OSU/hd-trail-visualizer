@@ -55,7 +55,7 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
   const dl = osmId ? parks.downloads[osmId] : undefined;
 
   // ⌘Z undoes an edit on the map, and Esc stops waiting for a click to
-  // split a walk or place a pin, or stops rubbing out; in a text box ⌘Z
+  // split a walk or place a pin, or puts away a tool; in a text box ⌘Z
   // undoes the typing, and under a dialog both wait.
   const { cancelPick } = editor;
   useEffect(() => {
@@ -74,7 +74,7 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
   // longer a walk that could be traced: a stroke begins where the walk
   // starts, which would grab its first point instead.
   const current = steps.find((s) => s.key === editor.selected);
-  const picking = editor.splitting || editor.erasing;
+  const picking = editor.splitting || editor.erasing || editor.redrawing;
   const movable = !picking && current && canPlace(current) && !canTrace(current) ? current : undefined;
   const pin = editor.pins.find((p) => p.id === editor.selectedPin);
   const handles = useMemo<Handle[]>(() => {
@@ -100,7 +100,10 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
   let onPick;
   if (editor.placingPin) onPick = editor.addPin;
   else if (editor.splitting) onPick = editor.splitAt;
-  else if (!editor.erasing && current && canPlace(current)) onPick = editor.addPoint;
+  else if (!picking && current && canPlace(current)) onPick = editor.addPoint;
+  let onStroke;
+  if (editor.redrawing) onStroke = editor.redrawAlong;
+  else if (!picking && current && canTrace(current)) onStroke = editor.addStroke;
 
   // The map draws pins a moment after they change; a dragged pin's ring
   // follows the pointer meanwhile.
@@ -194,7 +197,7 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
                 trip={drawing ?? undefined}
                 marks={marks}
                 onPick={onPick}
-                onStroke={!picking && current && canTrace(current) ? editor.addStroke : undefined}
+                onStroke={onStroke}
                 handles={handles}
                 onDragHandle={onDragHandle}
                 onErase={editor.erasing ? editor.eraseAlong : undefined}
