@@ -1,8 +1,8 @@
 // The hand-drawn map, with a trip over it if one is given, and zoom
 // and pan. Trackpad: pinch zooms, two fingers pan. Mouse: drag pans,
-// or draws a stroke when `onStroke` is given, and then pans with Space
-// held; a click without a drag places a point when `onPick` is given;
-// dragging a handle moves it.
+// or draws a stroke when `onStroke` is given, or rubs out when
+// `onErase` is given, and then pans with Space held; a click without a
+// drag places a point when `onPick` is given; dragging a handle moves it.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { select } from "d3-selection";
@@ -27,6 +27,8 @@ const PICK_PX = 25;
  * pixels in a 10 km loop traced at Brown County.
  */
 const STROKE_PICK_PX = 50;
+/** The eraser's reach on screen, in pixels. */
+const ERASE_PX = 12;
 /** A press that moves less than this is still a click. */
 const CLICK_PX = 4;
 /** A stroke keeps a point once the pointer is this far from the last one kept. */
@@ -145,6 +147,7 @@ export function MapCanvas({
   onStroke,
   handles = [],
   onDragHandle,
+  onErase,
 }: {
   park: Park;
   trip?: TripDrawing;
@@ -156,6 +159,12 @@ export function MapCanvas({
   handles?: Handle[];
   /** Called with handle `i`, where it is dragged to and how far it may snap, once a frame; `done` as it is let go. */
   onDragHandle?: (i: number, at: LngLat, snapM: number, done: boolean) => void;
+  /**
+   * Called with the line the eraser was dragged along, or the spot it was
+   * clicked, how far it reaches and how far a point may snap, all in
+   * metres; what it rubs out shows faded until the returned promise settles.
+   */
+  onErase?: (track: LngLat[], radiusM: number, snapM: number) => void | Promise<void>;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const viewRef = useRef<SVGGElement>(null);
@@ -169,6 +178,9 @@ export function MapCanvas({
   const [spaceHeld, setSpaceHeld] = useState(false);
   // The stroke being drawn, or just drawn and not yet on the map, in zoom 1's pixels.
   const [stroke, setStroke] = useState<[number, number][] | null>(null);
+  // Where the eraser is being dragged, until what it rubs out is gone, and where the pointer is; in zoom 1's pixels.
+  const [rub, setRub] = useState<[number, number][] | null>(null);
+  const [eraser, setEraser] = useState<[number, number] | null>(null);
   // The drawings of `trip` at each zoom drawn so far.
   const drawn = useRef<{ trip?: TripDrawing; byZoom: Map<number, string> }>({ byZoom: new Map() });
 
@@ -263,8 +275,8 @@ export function MapCanvas({
   }, [trip, drawAt]);
 
   useLayoutEffect(() => {
-    tracing.current = !!onStroke;
-  }, [onStroke]);
+    tracing.current = !!onStroke || !!onErase;
+  }, [onStroke, onErase]);
 
   // Space held with the pointer over the map pans it; elsewhere, and in
   // a text box, Space does what it always does.
@@ -342,11 +354,38 @@ export function MapCanvas({
     window.addEventListener("mouseup", up);
   };
 
+  // Rubs out along the pointer while the button is down, anywhere in
+  // the window; a press that does not move rubs out where it is.
+  const rubOut = (e: React.MouseEvent, erase: NonNullable<typeof onErase>) => {
+    const start = [e.clientX, e.clientY];
+    let points = [mapPoint(e)];
+    let moved = false;
+    setRub(points);
+    const move = (ev: MouseEvent) => {
+      moved ||= Math.hypot(ev.clientX - start[0], ev.clientY - start[1]) >= CLICK_PX;
+      const p = mapPoint(ev);
+      setEraser(p);
+      const [x, y] = points[points.length - 1];
+      if (Math.hypot(p[0] - x, p[1] - y) * zoomTransform(svgRef.current!).k < STROKE_STEP_PX) return;
+      points = [...points, p];
+      setRub(points);
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      if (moved) swallowClick();
+      void Promise.resolve(erase(points.map(proj.invert), snapM(ERASE_PX), snapM())).finally(() => setRub(null));
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
   // Draws a stroke while the button is down, anywhere in the window.
   const onMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
     if (e.button || space.current) return;
     const handle = e.target instanceof Element && e.target.closest("[data-handle]");
     if (handle && onDragHandle) return dragHandle(Number(handle.getAttribute("data-handle")), e, onDragHandle);
+    if (onErase) return rubOut(e, onErase);
     if (!onStroke) return;
     setStroke(null);
     const start = [e.clientX, e.clientY];
@@ -377,6 +416,7 @@ export function MapCanvas({
 
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
     if (e.buttons) return;
+    if (onErase) setEraser(mapPoint(e));
     const rect = svgRef.current!.getBoundingClientRect();
     const [x, y] = [e.clientX - rect.left, e.clientY - rect.top];
     const t = zoomTransform(svgRef.current!);
@@ -395,10 +435,11 @@ export function MapCanvas({
         onMouseLeave={() => {
           overMap.current = false;
           setHover(null);
+          setEraser(null);
         }}
         role="img"
         aria-label={`${park.name} 的手绘地图`}
-        {...stylex.props(styles.svg, (onPick || onStroke) && styles.picking, spaceHeld && styles.panning)}
+        {...stylex.props(styles.svg, (onPick || onStroke || onErase) && styles.picking, spaceHeld && styles.panning)}
       >
         <g ref={viewRef}>
           {drawing && <g transform={`scale(${1 / drawing.zoom})`} dangerouslySetInnerHTML={{ __html: drawing.svg }} />}
@@ -424,6 +465,30 @@ export function MapCanvas({
               strokeLinecap="round"
               strokeLinejoin="round"
               vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {rub && (
+            // Paper over what is being rubbed out; a click's one point is a dot.
+            <path
+              d={`M${rub.map((p) => p.join(" ")).join("L")}${rub.length === 1 ? "h0.001" : ""}`}
+              fill="none"
+              stroke={crayon.paper}
+              strokeOpacity={0.75}
+              strokeWidth={2 * ERASE_PX}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {onErase && eraser && !spaceHeld && (
+            <path
+              d={`M${eraser.join(" ")}h0.001`}
+              stroke={crayon.ink}
+              strokeOpacity={0.2}
+              strokeWidth={2 * ERASE_PX}
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+              pointerEvents="none"
             />
           )}
           {marks.map((m, i) => {

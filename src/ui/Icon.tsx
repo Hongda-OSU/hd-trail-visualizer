@@ -13,6 +13,7 @@ const PATHS = {
   undo: "M9 14L4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3",
   scissors:
     "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M20 4L8.1 15.9 M14.5 14.5L20 20 M8.1 8.1L12 12",
+  eraser: "M3 14l8-8 7 7-8 8z M7 10l7 7 M10 21h11",
 };
 
 export type IconName = keyof typeof PATHS;

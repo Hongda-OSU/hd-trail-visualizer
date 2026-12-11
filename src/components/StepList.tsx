@@ -1,12 +1,13 @@
 // The editor's side panel: title and date, the steps with their
 // numbers, distances and notes, the pins with their names and notes,
-// buttons to add either, import a GPX track or split a walk, and
-// whether the trip is saved.
+// buttons to add either, import a GPX track, split a walk or rub part
+// of it out, and whether the trip is saved.
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { errorText, km } from "../api";
 import type { TripEditor } from "../hooks/useTripEditor";
 import { canPlace, canTrace, drawable, needsRoute, walkMeters, type EditStep } from "../tripEdit";
+import { canErase } from "../tripErase";
 import { canSplit } from "../tripSplit";
 import { Button, Dialog, Icon, ui } from "../ui";
 import { colors } from "../tokens.stylex";
@@ -145,6 +146,10 @@ function hint(editor: TripEditor, s: EditStep | undefined, n: number | null): st
   const which = n ? `第 ${n} 段` : "新的一段";
   if (editor.splitting) return `在${which}的路线上点一下，从那里拆成两段；按 Esc 取消。`;
   const pan = "按住空格可以拖动地图。";
+  if (editor.erasing && s.input === "points")
+    return `在${which}上按住拖过要去掉的点，剩下的点重新连线；按 Esc 退出橡皮擦。${pan}`;
+  if (editor.erasing)
+    return `在${which}上按住拖过要擦掉的部分，或在多出来的小岔上点一下；两头会沿步道接上。按 Esc 退出橡皮擦。${pan}`;
   if (canTrace(s) && canPlace(s)) return `在地图上按住拖动，沿步道描出${which}；也可以依次点下经过的地方。${pan}`;
   if (canTrace(s)) return `按住拖动接着描${which}，⌘Z 撤掉上一笔。${pan}`;
   if (canPlace(s)) return `在地图上点一下，给${which}加一个点${s.points.length ? "；拖动圆点可以移动它" : ""}。`;
@@ -258,6 +263,19 @@ export function StepList({ editor }: { editor: TripEditor }) {
                   }}
                 >
                   <Icon name="scissors" />
+                </Button>
+              )}
+              {s.key === selected && canErase(s) && (
+                <Button
+                  variant={editor.erasing ? "accent" : "ghost"}
+                  aria-label={`擦掉第 ${numbers[i]} 段的一部分`}
+                  aria-pressed={editor.erasing}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    editor.toggleErase(s.key);
+                  }}
+                >
+                  <Icon name="eraser" />
                 </Button>
               )}
               <Button

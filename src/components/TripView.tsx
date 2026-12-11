@@ -1,6 +1,6 @@
 // A trip over its park's map, open for editing: trace walks or place
-// points, drag them, add, split and delete steps, add pins, write notes,
-// undo.
+// points, drag them, add, split, rub out and delete steps, add pins,
+// write notes, undo.
 // It saves itself, and asks first when going back, closing the window
 // or quitting would lose something.
 import { useEffect, useMemo, useState } from "react";
@@ -55,8 +55,8 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
   const dl = osmId ? parks.downloads[osmId] : undefined;
 
   // ⌘Z undoes an edit on the map, and Esc stops waiting for a click to
-  // split a walk or place a pin; in a text box ⌘Z undoes the typing, and
-  // under a dialog both wait.
+  // split a walk or place a pin, or stops rubbing out; in a text box ⌘Z
+  // undoes the typing, and under a dialog both wait.
   const { cancelPick } = editor;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -74,7 +74,8 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
   // longer a walk that could be traced: a stroke begins where the walk
   // starts, which would grab its first point instead.
   const current = steps.find((s) => s.key === editor.selected);
-  const movable = !editor.splitting && current && canPlace(current) && !canTrace(current) ? current : undefined;
+  const picking = editor.splitting || editor.erasing;
+  const movable = !picking && current && canPlace(current) && !canTrace(current) ? current : undefined;
   const pin = editor.pins.find((p) => p.id === editor.selectedPin);
   const handles = useMemo<Handle[]>(() => {
     if (pin) return [{ at: pin.lngLat, color: crayon.ink }];
@@ -85,15 +86,21 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
     if (pin) return (_: number, at: LngLat, _snapM: number, done: boolean) => dragPin(at, done);
     return movable && dragPoint;
   }, [movable, pin, dragPoint, dragPin]);
-  // Other steps without a line yet show their placed points as dots; the
-  // map shows a stroke itself until its line is drawn.
+  // Other steps without a line yet show their placed points as dots, and
+  // so does a placed walk being rubbed out; the map shows a stroke itself
+  // until its line is drawn.
+  const rubbing = editor.erasing ? current : undefined;
   const marks = useMemo<Mark[]>(
     () =>
       steps
-        .filter((s) => !drawable(s) && s.input === "points" && s !== movable)
+        .filter((s) => s.input === "points" && ((!drawable(s) && s !== movable) || s === rubbing))
         .flatMap((s) => s.points.map((at) => ({ at, color: crayon[s.mode].stroke }))),
-    [steps, movable],
+    [steps, movable, rubbing],
   );
+  let onPick;
+  if (editor.placingPin) onPick = editor.addPin;
+  else if (editor.splitting) onPick = editor.splitAt;
+  else if (!editor.erasing && current && canPlace(current)) onPick = editor.addPoint;
 
   // The map draws pins a moment after they change; a dragged pin's ring
   // follows the pointer meanwhile.
@@ -186,18 +193,11 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
                 park={park}
                 trip={drawing ?? undefined}
                 marks={marks}
-                onPick={
-                  editor.placingPin
-                    ? editor.addPin
-                    : editor.splitting
-                      ? editor.splitAt
-                      : current && canPlace(current)
-                        ? editor.addPoint
-                        : undefined
-                }
-                onStroke={!editor.splitting && current && canTrace(current) ? editor.addStroke : undefined}
+                onPick={onPick}
+                onStroke={!picking && current && canTrace(current) ? editor.addStroke : undefined}
                 handles={handles}
                 onDragHandle={onDragHandle}
+                onErase={editor.erasing ? editor.eraseAlong : undefined}
               />
             </div>
             <StepList editor={editor} />

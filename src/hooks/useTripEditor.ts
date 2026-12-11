@@ -8,6 +8,7 @@ import type { TripDrawing } from "../map/trip";
 import type { LngLat, Mode, Pin, Trip } from "../map/types";
 import * as edit from "../tripEdit";
 import type { EditStep, Routed } from "../tripEdit";
+import { canErase, eraseLine, erasePoints, JOIN_SNAP_M, planErase } from "../tripErase";
 import { splitStep } from "../tripSplit";
 
 const SAVE_DELAY_MS = 1000;
@@ -18,9 +19,13 @@ interface Snapshot {
   pins: Pin[];
 }
 
-/** What the map edits: a step, a pin, a pin about to be placed, or a walk about to be split. */
+/** What the map edits: a step, a pin, a pin about to be placed, a walk about to be split, or a walk being rubbed out. */
 type Selection =
-  { kind: "step"; key: number } | { kind: "pin"; id: string } | { kind: "newPin" } | { kind: "split"; key: number };
+  | { kind: "step"; key: number }
+  | { kind: "pin"; id: string }
+  | { kind: "newPin" }
+  | { kind: "split"; key: number }
+  | { kind: "erase"; key: number };
 
 interface Editing {
   /** Everything but the steps, with the pins as they are now; its own `steps` are the ones it was opened with. */
@@ -46,7 +51,8 @@ const withSnapshot = (ed: Editing, next: Snapshot): Editing => ({
 function settle(ed: Editing, wanted: Selection | null): Editing {
   const there =
     !wanted ||
-    ((wanted.kind === "step" || wanted.kind === "split") && ed.steps.some((s) => s.key === wanted.key)) ||
+    ((wanted.kind === "step" || wanted.kind === "split" || wanted.kind === "erase") &&
+      ed.steps.some((s) => s.key === wanted.key)) ||
     (wanted.kind === "pin" && ed.trip.pins.some((p) => p.id === wanted.id)) ||
     wanted.kind === "newPin";
   const last = edit.last(ed.steps);
@@ -218,8 +224,10 @@ export function useTripEditor(openFile: string) {
   }, []);
 
   const selection = editing?.selection ?? null;
-  const stepKey = selection?.kind === "step" || selection?.kind === "split" ? selection.key : null;
+  const stepKey =
+    selection?.kind === "step" || selection?.kind === "split" || selection?.kind === "erase" ? selection.key : null;
   const splitKey = selection?.kind === "split" ? selection.key : null;
+  const eraseKey = selection?.kind === "erase" ? selection.key : null;
   const pinId = selection?.kind === "pin" ? selection.id : null;
 
   const addStep = useCallback(
@@ -279,13 +287,48 @@ export function useTripEditor(openFile: string) {
     },
     [changeSteps, splitKey],
   );
-  /** Stops waiting for a click to split a walk or place a pin. */
+  /** Walk `key` is rubbed out where the map is dragged or clicked, until this is called again. */
+  const toggleErase = useCallback(
+    (key: number) =>
+      setEditing((ed) => {
+        if (!ed) return ed;
+        const on = ed.selection?.kind === "erase" && ed.selection.key === key;
+        return { ...ed, selection: { kind: on ? "step" : "erase", key } };
+      }),
+    [],
+  );
+  /**
+   * Rubs out what of the walk being erased lies within `radiusM` of
+   * `track`: a traced or imported line joins up again along trails; a
+   * placed walk loses its points there and is routed again, snapping as
+   * far as `snapM` at least.
+   */
+  const eraseAlong = useCallback(
+    async (track: LngLat[], radiusM: number, snapM: number) => {
+      const s = latest.current.steps?.find((o) => o.key === eraseKey);
+      if (!parkId || !s || !canErase(s)) return;
+      if (s.input === "points") return changeSteps((steps) => erasePoints(steps, s.key, track, radiusM, snapM));
+      const plan = planErase(s, track, radiusM);
+      if (!plan) return;
+      let joins: Routed[];
+      try {
+        joins = await Promise.all(plan.joins.map((ends) => api.route(parkId, ends, JOIN_SNAP_M)));
+      } catch (e) {
+        setRouteError(errorText(e));
+        return;
+      }
+      setRouteError(null);
+      changeSteps((steps) => eraseLine(steps, s.key, s.path, plan, joins));
+    },
+    [changeSteps, eraseKey, parkId],
+  );
+  /** Stops waiting for a click to split a walk or place a pin, and stops rubbing out. */
   const cancelPick = useCallback(
     () =>
       setEditing((ed) => {
         const now = ed?.selection;
         if (!ed || !now) return ed;
-        if (now.kind === "split") return { ...ed, selection: { kind: "step", key: now.key } };
+        if (now.kind === "split" || now.kind === "erase") return { ...ed, selection: { kind: "step", key: now.key } };
         if (now.kind !== "newPin") return ed;
         const last = edit.last(ed.steps);
         return { ...ed, selection: last ? { kind: "step", key: last.key } : null };
@@ -361,6 +404,7 @@ export function useTripEditor(openFile: string) {
     selectedPin: pinId,
     placingPin: selection?.kind === "newPin",
     splitting: splitKey != null,
+    erasing: eraseKey != null,
     drawing,
     canUndo: !!editing?.history.length,
     saving: saving || dirty || routing,
@@ -375,6 +419,8 @@ export function useTripEditor(openFile: string) {
     importGpx,
     toggleSplit,
     splitAt,
+    toggleErase,
+    eraseAlong,
     cancelPick,
     startPin,
     addPin,

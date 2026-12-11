@@ -17,25 +17,25 @@ export function canSplit(s: EditStep): boolean {
 }
 
 /** Metres east and north, flat at park scale. */
-type Flat = (p: LngLat) => [number, number];
+export type Flat = (p: LngLat) => [number, number];
 
-function flatAt(lat: number): Flat {
+export function flatAt(lat: number): Flat {
   const kx = M_PER_DEG * Math.cos((lat * Math.PI) / 180);
   return ([lon, la]) => [lon * kx, la * M_PER_DEG];
 }
 
 /** How far along segment `a`–`b` the point nearest `p` is (0 to 1), and how far it is from `p`. */
-function onSegment(p: [number, number], a: [number, number], b: [number, number]): { t: number; d: number } {
+export function onSegment(p: [number, number], a: [number, number], b: [number, number]): { t: number; d: number } {
   const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
   const len2 = dx * dx + dy * dy;
   const t = len2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) : 0;
   return { t, d: Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy) };
 }
 
-const round7 = (x: number) => Math.round(x * 1e7) / 1e7;
+export const round7 = (x: number) => Math.round(x * 1e7) / 1e7;
 
 /** Metres from the start of `line` to each of its points. */
-function distances(line: LngLat[]): number[] {
+export function distances(line: LngLat[]): number[] {
   const out = [0];
   for (let i = 1; i < line.length; i++) out.push(out[i - 1] + haversine(line[i - 1], line[i]));
   return out;
