@@ -109,15 +109,21 @@ fn route(
 }
 
 /// Snaps a traced line onto the trails of park `park_id`; parts farther
-/// than `snap_meters` from any trail stay as traced.
+/// than `snap_meters` from any trail stay as traced. A line that goes on
+/// from `from`, where the line before it ends, is joined to it.
 #[tauri::command]
 fn match_stroke(
     park_id: String,
     stroke: Vec<Coord>,
     snap_meters: f64,
+    from: Option<Coord>,
     graph: State<OpenGraph>,
 ) -> Result<Routed, String> {
-    Ok(graph_of(&graph, park_id)?.match_stroke(&stroke, snap_meters))
+    let g = graph_of(&graph, park_id)?;
+    Ok(match from {
+        Some(start) => g.continue_stroke(start, &stroke, snap_meters),
+        None => g.match_stroke(&stroke, snap_meters),
+    })
 }
 
 /// The track in a GPX file's `text`, thinned, if any of it is in park

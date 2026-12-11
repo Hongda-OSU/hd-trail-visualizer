@@ -113,7 +113,8 @@ describe("splitStep", () => {
     const more = addStroke([first, second], 1, [at(260, 0), at(400, 50)], 10);
     expect(nextRoute(more[0])).toMatchObject({
       kind: "match",
-      points: [first.path[3], at(260, 0), at(400, 50)],
+      points: [at(260, 0), at(400, 50)],
+      from: first.path[3],
       append: true,
     });
   });

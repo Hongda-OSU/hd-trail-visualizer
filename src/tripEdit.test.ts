@@ -165,12 +165,12 @@ describe("tracing", () => {
   it("snaps the first stroke from the step's start and later ones from the line's end", () => {
     const fresh = addStep(routedWalk(9), "walk", 1).filter((s) => s.key === 1);
     const one = addStroke(fresh, 1, [C, D], 10);
-    expect(nextRoute(one[0])).toMatchObject({ kind: "match", points: [B, C, D], snapM: 10, append: false });
+    expect(nextRoute(one[0])).toMatchObject({ kind: "match", points: [C, D], from: B, snapM: 10, append: false });
     const two = addStroke(one, 1, [D, E], 4);
     // The second waits for the first, whose end it starts from.
     expect(nextRoute(two[0])!.upTo).toBe(one[0].points);
     const first = reply(two, [B, C, [-86.22, 39.1601]], 900);
-    expect(nextRoute(first[0])).toMatchObject({ points: [[-86.22, 39.1601], D, E], snapM: 4, append: true });
+    expect(nextRoute(first[0])).toMatchObject({ points: [D, E], from: [-86.22, 39.1601], snapM: 4, append: true });
     const both = reply(first, [[-86.22, 39.1601], E], 1200);
     expect(both[0]).toMatchObject({ path: [B, C, [-86.22, 39.1601], E], meters: 2100 });
     expect(complete(both[0])).toBe(true);
@@ -204,7 +204,7 @@ describe("tracing", () => {
     });
     expect(nextRoute(read)).toBeNull();
     const more = addStroke([read], read.key, [B, D], 10);
-    expect(nextRoute(more[0])).toMatchObject({ points: [B, B, D], append: true });
+    expect(nextRoute(more[0])).toMatchObject({ points: [B, D], from: B, append: true });
   });
 });
 

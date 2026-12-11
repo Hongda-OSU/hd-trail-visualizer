@@ -21,6 +21,12 @@ const HOVER_PX = 8;
 const MAX_ZOOM = 4;
 /** A placed point snaps to trails this many pixels away on screen. */
 const PICK_PX = 25;
+/**
+ * A stroke snaps to trails this many pixels away: a hand tracing a long
+ * walk zoomed out strays farther than it places a point, as much as 47
+ * pixels in a 10 km loop traced at Brown County.
+ */
+const STROKE_PICK_PX = 50;
 /** A press that moves less than this is still a click. */
 const CLICK_PX = 4;
 /** A stroke keeps a point once the pointer is this far from the last one kept. */
@@ -302,7 +308,7 @@ export function MapCanvas({
     const rect = svgRef.current!.getBoundingClientRect();
     return zoomTransform(svgRef.current!).invert([e.clientX - rect.left, e.clientY - rect.top]);
   };
-  const snapM = () => PICK_PX / (proj.pxPerM * zoomTransform(svgRef.current!).k);
+  const snapM = (px = PICK_PX) => px / (proj.pxPerM * zoomTransform(svgRef.current!).k);
 
   const onClick = (e: React.MouseEvent<SVGSVGElement>) => {
     if (onPick) onPick(proj.invert(mapPoint(e)), snapM());
@@ -363,7 +369,7 @@ export function MapCanvas({
       if (!drawing) return;
       add(ev);
       swallowClick();
-      if (points.length > 1) onStroke(points.map(proj.invert), snapM());
+      if (points.length > 1) onStroke(points.map(proj.invert), snapM(STROKE_PICK_PX));
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);

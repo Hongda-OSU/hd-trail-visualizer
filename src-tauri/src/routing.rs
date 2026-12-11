@@ -38,6 +38,43 @@ const MAX_CANDIDATES: usize = 8;
 /// plus twice the snap radius; a longer way is a detour the line did
 /// not take.
 const DETOUR: f64 = 3.0;
+/// What each metre a way between neighbouring samples' trail points is
+/// longer than the straight line between them costs a traced line, on
+/// top of how far the way's length is from the traced length. A hand
+/// draws longer than the trail it follows, and without this the line
+/// would make up the length with trips into side paths and back. More
+/// than 1 starts cutting the corners of M0's walks.
+const DETOUR_COST: f64 = 1.0;
+/// Trail points of neighbouring samples this close that the network
+/// does not join, where two ways stop short of each other in the map
+/// data, are joined by a straight line that counts as walked.
+const BRIDGE_M: f64 = 50.0;
+/// What each metre of such a line costs on top of its length, so the
+/// network's own ways come first, and a line drawn between a road and a
+/// trail that run side by side keeps to one instead of stepping back
+/// and forth between them.
+const BRIDGE_COST: f64 = 6.0;
+/// A line that goes on from where the line before it ends and starts
+/// farther away than this is joined to it along trails.
+const CONTINUE_M: f64 = SAMPLE_M;
+/// Points this close are the same point.
+const SAME_M: f64 = 0.5;
+/// A traced line that goes out along a way and comes back the same way
+/// to within `RETURN_M` of where it left, reaching no farther than this
+/// from there, is a nub: where a hand wobbles past a side path or the
+/// end of a bend, the line goes in and back out. Nubs are dropped unless
+/// what was traced turns back at the far end too, as a watch track does
+/// at an overlook.
+const NUB_M: f64 = 2.0 * SAMPLE_M;
+/// How near a nub's far end what was traced must turn back to keep it.
+const TURN_M: f64 = 2.0 * SAMPLE_M;
+/// What was traced turns back where its heading changes by more than
+/// this many degrees over two samples either side.
+const TURN_DEG: f64 = 120.0;
+/// How close a nub comes back to where it left.
+const RETURN_M: f64 = 1.0;
+/// How close the way back of a nub keeps to its way out.
+const RETRACE_M: f64 = 1.0;
 
 /// Cost per metre, from the M0 prototype: the park's numbered trails
 /// first, other foot paths next, roads only to bridge a gap. `None` for
@@ -61,6 +98,8 @@ struct Segment {
     cost: f64,
     /// A road that is not part of a trail: counts toward the road limit.
     road: bool,
+    /// Which of the park's ways it is part of, counted from 0.
+    way: usize,
 }
 
 /// Where a point lands on the network: a fraction `t` of the way from
@@ -116,6 +155,7 @@ impl Graph {
             bbox: park.bbox,
         };
         let mut index: HashMap<i64, usize> = HashMap::new();
+        let mut ways = 0;
         for f in &park.features {
             let props = &f["properties"];
             let (Some(highway), Some(ids), Some(coords)) = (
@@ -133,6 +173,8 @@ impl Graph {
                 continue;
             }
             let road = !routed && ROAD_HIGHWAYS.contains(&highway);
+            let way = ways;
+            ways += 1;
             let mut prev = None;
             for (id, c) in ids.iter().zip(coords) {
                 let (Some(id), Some(c)) = (id.as_i64(), coord(c)) else {
@@ -147,7 +189,7 @@ impl Graph {
                 if let Some(p) = prev
                     && p != n
                 {
-                    g.add_segment(p, n, factor, road);
+                    g.add_segment(p, n, factor, road, way);
                 }
                 prev = Some(n);
             }
@@ -161,7 +203,7 @@ impl Graph {
         (w..=e).contains(&lon) && (s..=n).contains(&lat)
     }
 
-    fn add_segment(&mut self, a: usize, b: usize, factor: f64, road: bool) {
+    fn add_segment(&mut self, a: usize, b: usize, factor: f64, road: bool, way: usize) {
         let meters = haversine(self.nodes[a], self.nodes[b]);
         let s = self.segments.len();
         self.segments.push(Segment {
@@ -170,6 +212,7 @@ impl Graph {
             meters,
             cost: meters * factor,
             road,
+            way,
         });
         self.adj[a].push((b, s));
         self.adj[b].push((a, s));
@@ -207,7 +250,8 @@ impl Graph {
     /// out-and-backs as traced. The line is sampled every `SAMPLE_M`
     /// metres and each sample snaps onto a trail within `snap_m` metres,
     /// choosing for the whole line at once (see `best_run`). Parts with
-    /// no trail nearby stay as traced, as free lines.
+    /// no trail nearby stay as traced, as free lines. Short out-and-backs
+    /// are dropped (see `NUB_M`).
     pub fn match_stroke(&self, stroke: &[Coord], snap_m: f64) -> Routed {
         let samples = resample(stroke, SAMPLE_M);
         let near: Vec<Vec<(f64, Snap)>> = samples
@@ -233,6 +277,29 @@ impl Graph {
             }
             i = next;
         }
+        drop_nubs(out.finish(), &samples)
+    }
+
+    /// Snaps a traced line that goes on from `start`, where the line
+    /// before it ends. A line that starts near `start` snaps as if traced
+    /// from it; one that starts farther away is joined to it along
+    /// trails, as placed points are, rather than by the straight line
+    /// between them.
+    pub fn continue_stroke(&self, start: Coord, stroke: &[Coord], snap_m: f64) -> Routed {
+        if stroke
+            .first()
+            .is_none_or(|&p| haversine(start, p) <= CONTINUE_M)
+        {
+            let line: Vec<Coord> = std::iter::once(start)
+                .chain(stroke.iter().copied())
+                .collect();
+            return self.match_stroke(&line, snap_m);
+        }
+        let traced = self.match_stroke(stroke, snap_m);
+        let gap = self.route(&[start, traced.path[0]], snap_m);
+        let mut out = Builder::default();
+        out.append(gap);
+        out.append(traced);
         out.finish()
     }
 
@@ -240,12 +307,15 @@ impl Graph {
     /// sample `start`: the choice with the least total of each point's
     /// distance from its sample, plus how much each way between
     /// neighbouring points differs in length from the line between
-    /// their samples (Viterbi, as in Newson and Krumm's map matching).
-    /// Looking at the whole run keeps a line on the trail it follows,
-    /// even where its first samples lie nearer another trail, and a
-    /// trail that turns where the line turns is not taken for a detour.
-    /// The run ends before a sample with no trail point near it, or one
-    /// that only a detour the line did not take could reach. Returns the
+    /// their samples (Viterbi, as in Newson and Krumm's map matching),
+    /// plus what the way adds to the straight line between its points
+    /// (see `DETOUR_COST`). Two points the network does not join closer
+    /// than a detour may be joined straight (see `BRIDGE_M`). Looking at
+    /// the whole run keeps a line on the trail it follows, even where its
+    /// first samples lie nearer another trail, and a trail that turns
+    /// where the line turns is not taken for a detour. The run ends
+    /// before a sample with no trail point near it, or one that only a
+    /// detour the line did not take could reach. Returns the
     /// run's first point, the ways from each point to the next, and the
     /// sample after the run.
     fn best_run(
@@ -276,10 +346,20 @@ impl Graph {
                     .into_iter()
                     .enumerate()
                 {
-                    let Some(way) = way.filter(|w| w.1 <= limit(&targets[k])) else {
-                        continue;
+                    let to = targets[k];
+                    let straight = haversine(from.at, to.at);
+                    let (cost, way) = match way.filter(|w| w.1 <= limit(&to)) {
+                        Some(way) => (
+                            (way.1 - traced).abs() + DETOUR_COST * (way.1 - straight).max(0.0),
+                            way,
+                        ),
+                        None if straight <= BRIDGE_M => (
+                            (straight - traced).abs() + BRIDGE_COST * straight,
+                            (vec![from.at, to.at], straight),
+                        ),
+                        None => continue,
                     };
-                    let total = score[j] + near[i][k].0 + (way.1 - traced).abs();
+                    let total = score[j] + near[i][k].0 + cost;
                     if total < next_score[k] {
                         next_score[k] = total;
                         back[k] = Some((j, way));
@@ -311,8 +391,10 @@ impl Graph {
     }
 
     /// Points on the network within `radius_m` of `p` with their
-    /// distance, nearest first: the nearest point of each segment, with
-    /// segments that meet at the same node counted once there.
+    /// distance: the nearest point of each segment, with segments that
+    /// meet at the same node counted once there. The nearest point of
+    /// each way comes first, nearest first, then the others, nearest
+    /// first; the very nearest point is always first.
     fn candidates(&self, p: Coord, radius_m: f64) -> Vec<(f64, Snap)> {
         let (px, py) = self.xy(p);
         let mut found = vec![];
@@ -334,7 +416,7 @@ impl Graph {
         // Ties go to the first segment, so the same input snaps the same way.
         found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let mut places = HashSet::new();
-        found
+        let found: Vec<(f64, Snap)> = found
             .into_iter()
             .filter(|&(_, s, t)| {
                 let seg = &self.segments[s];
@@ -361,7 +443,15 @@ impl Graph {
                     },
                 )
             })
-            .collect()
+            .collect();
+        // The nearest point of each way goes first, so keeping only the
+        // first few keeps every way near `p`, not just the bends of one
+        // that winds past it.
+        let mut ways = HashSet::new();
+        let (nearest, rest): (Vec<_>, Vec<_>) = found
+            .into_iter()
+            .partition(|(_, s)| ways.insert(self.segments[s.seg].way));
+        nearest.into_iter().chain(rest).collect()
     }
 
     /// Distance in metres from `(px, py)` to segment `s`, and where along
@@ -517,7 +607,31 @@ impl Builder {
         }
         let end = self.path.len() - 1;
         self.meters += meters;
-        if free && end > start {
+        if free {
+            self.mark_free(start, end);
+        }
+    }
+
+    /// Adds a whole line: from where the line so far ends if it begins
+    /// there, otherwise after a free line to its start.
+    fn append(&mut self, line: Routed) {
+        let Some((&first, rest)) = line.path.split_first() else {
+            return;
+        };
+        match self.path.last() {
+            Some(&end) if haversine(end, first) <= SAME_M => {}
+            _ => self.jump(first),
+        }
+        let offset = self.path.len() - 1;
+        self.path.extend_from_slice(rest);
+        self.meters += line.meters;
+        for [a, b] in line.free_ranges {
+            self.mark_free(a + offset, b + offset);
+        }
+    }
+
+    fn mark_free(&mut self, start: usize, end: usize) {
+        if end > start {
             match self.free.last_mut() {
                 Some(last) if last[1] == start => last[1] = end,
                 _ => self.free.push([start, end]),
@@ -552,6 +666,118 @@ fn lerp(a: Coord, b: Coord, t: f64) -> Coord {
         round7(a[0] + (b[0] - a[0]) * t),
         round7(a[1] + (b[1] - a[1]) * t),
     ]
+}
+
+/// Distance in metres from `p` to the nearest point of `line`.
+fn to_line(p: Coord, line: &[Coord]) -> f64 {
+    let kx = M_PER_DEG * p[1].to_radians().cos();
+    let xy = |c: Coord| ((c[0] - p[0]) * kx, (c[1] - p[1]) * M_PER_DEG);
+    if line.len() == 1 {
+        let (x, y) = xy(line[0]);
+        return x.hypot(y);
+    }
+    line.windows(2)
+        .map(|w| {
+            let ((ax, ay), (bx, by)) = (xy(w[0]), xy(w[1]));
+            let (dx, dy) = (bx - ax, by - ay);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 > 0.0 {
+                (-(ax * dx + ay * dy) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (ax + dx * t).hypot(ay + dy * t)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// `line` without its nubs (see `NUB_M`), where `traced` is what it was
+/// snapped from; free lines are never part of one.
+fn drop_nubs(line: Routed, traced: &[Coord]) -> Routed {
+    let path = &line.path;
+    let free: HashSet<usize> = line.free_ranges.iter().flat_map(|&[a, b]| a..b).collect();
+    // The indices into `path` of the points kept.
+    let mut kept: Vec<usize> = vec![];
+    for i in 0..path.len() {
+        match nub_start(path, &free, &kept, i, traced) {
+            Some(k) => kept.truncate(k + 1),
+            None => kept.push(i),
+        }
+    }
+    if kept.len() == path.len() {
+        return line;
+    }
+    let length = |line: &[Coord]| -> f64 { line.windows(2).map(|w| haversine(w[0], w[1])).sum() };
+    let short: Vec<Coord> = kept.iter().map(|&i| path[i]).collect();
+    let cut = length(path) - length(&short);
+    let mut out = Builder {
+        path: short,
+        meters: (line.meters - cut).max(0.0),
+        free: vec![],
+    };
+    // A kept point's way in is the way into it in `path`.
+    for (k, &j) in kept.iter().enumerate().skip(1) {
+        if free.contains(&(j - 1)) {
+            out.mark_free(k - 1, k);
+        }
+    }
+    out.finish()
+}
+
+/// Whether `line` turns back within `TURN_M` of `at`.
+fn turns_back_near(line: &[Coord], at: Coord) -> bool {
+    line.windows(5).any(|w| {
+        let kx = M_PER_DEG * w[2][1].to_radians().cos();
+        let v = |a: Coord, b: Coord| ((b[0] - a[0]) * kx, (b[1] - a[1]) * M_PER_DEG);
+        let ((ax, ay), (bx, by)) = (v(w[0], w[2]), v(w[2], w[4]));
+        let cos = (ax * bx + ay * by) / (ax.hypot(ay) * bx.hypot(by));
+        haversine(w[2], at) <= TURN_M && cos < TURN_DEG.to_radians().cos()
+    })
+}
+
+/// Where in `kept` a nub to drop that ends at `path[i]` starts, if one
+/// does. The whole of an out-and-back is looked at once, where the line
+/// stops coming back the way it went, so a long one never comes undone
+/// a short nub at a time.
+fn nub_start(
+    path: &[Coord],
+    free: &HashSet<usize>,
+    kept: &[usize],
+    i: usize,
+    traced: &[Coord],
+) -> Option<usize> {
+    let p = path[i];
+    // Walk back over the kept points while they stay near `p`.
+    for k in (0..kept.len().saturating_sub(1)).rev() {
+        let base = path[kept[k]];
+        let d = haversine(base, p);
+        if d > NUB_M {
+            return None;
+        }
+        if d > RETURN_M {
+            continue;
+        }
+        let goes_on_back = k > 0
+            && path
+                .get(i + 1)
+                .is_some_and(|&q| to_line(q, &[path[kept[k - 1]], base]) <= RETRACE_M);
+        let ways_in = kept[k + 1..].iter().map(|&j| j - 1).chain([i - 1]);
+        if goes_on_back || ways_in.clone().any(|s| free.contains(&s)) {
+            return None;
+        }
+        let nub: Vec<Coord> = kept[k..].iter().map(|&j| path[j]).chain([p]).collect();
+        let far = (0..nub.len())
+            .max_by(|&a, &b| haversine(base, nub[a]).total_cmp(&haversine(base, nub[b])))
+            .unwrap_or(0);
+        if haversine(base, nub[far]) > NUB_M || turns_back_near(traced, nub[far]) {
+            return None;
+        }
+        let (out, back) = (&nub[..=far], &nub[far..]);
+        let retraced = back.iter().all(|&q| to_line(q, out) <= RETRACE_M)
+            && out.iter().all(|&q| to_line(q, back) <= RETRACE_M);
+        return retraced.then_some(k);
+    }
+    None
 }
 
 /// Points every `step_m` metres along `line`, from its first point to
@@ -901,23 +1127,261 @@ mod tests {
         assert!((r.meters - 1238.0).abs() <= 25.0, "{}", r.meters);
     }
 
-    /// Distance in metres from `p` to the nearest point of `line`.
-    fn to_line(p: Coord, line: &[Coord]) -> f64 {
-        let kx = M_PER_DEG * p[1].to_radians().cos();
-        let xy = |c: Coord| ((c[0] - p[0]) * kx, (c[1] - p[1]) * M_PER_DEG);
-        line.windows(2)
-            .map(|w| {
-                let ((ax, ay), (bx, by)) = (xy(w[0]), xy(w[1]));
-                let (dx, dy) = (bx - ax, by - ay);
-                let len2 = dx * dx + dy * dy;
-                let t = if len2 > 0.0 {
-                    (-(ax * dx + ay * dy) / len2).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                (ax + dx * t).hypot(ay + dy * t)
+    #[test]
+    fn does_not_go_into_a_side_path_the_line_only_crosses() {
+        // A trail runs north to south with a side path north-east from
+        // its middle. A loose hand traces the trail 20-90 m east of it,
+        // and crosses the side path on the way.
+        let g = graph(
+            vec![
+                way(
+                    1,
+                    "path",
+                    &[(1, 0.0, 300.0), (2, 0.0, 0.0), (3, 0.0, -300.0)],
+                ),
+                way(2, "path", &[(2, 0.0, 0.0), (4, 67.0, 60.0)]),
+            ],
+            &[],
+        );
+        let r = g.match_stroke(&[at(90.0, 300.0), at(20.0, -300.0)], 100.0);
+        assert!(r.free_ranges.is_empty());
+        assert!(
+            r.path.iter().all(|p| (p[0] - ORIGIN[0]).abs() < 1e-6),
+            "goes into the side path: {:?}",
+            r.path
+        );
+        assert!((r.meters - 600.0).abs() <= 1.0, "{}", r.meters);
+    }
+
+    #[test]
+    fn joins_ways_that_stop_short_of_each_other() {
+        let gap = |m: f64| {
+            graph(
+                vec![
+                    way(1, "path", &[(1, 0.0, 0.0), (2, 200.0, 0.0)]),
+                    way(2, "path", &[(3, 200.0 + m, 0.0), (4, 500.0, 0.0)]),
+                ],
+                &[],
+            )
+        };
+        let stroke = [at(0.0, 3.0), at(500.0, 3.0)];
+        let short = gap(30.0).match_stroke(&stroke, 25.0);
+        assert!(short.free_ranges.is_empty(), "{:?}", short.free_ranges);
+        assert!((short.meters - 500.0).abs() <= 1.0, "{}", short.meters);
+
+        let long = gap(80.0).match_stroke(&stroke, 25.0);
+        assert_eq!(long.free_ranges.len(), 1, "{:?}", long.free_ranges);
+    }
+
+    #[test]
+    fn keeps_to_one_of_two_ways_side_by_side() {
+        // A road and a trail 30 m apart, joined only far away. The line
+        // runs between them, leaning to each in turn every 200 m.
+        let g = graph(
+            vec![
+                way(1, "path", &[(1, -500.0, 0.0), (2, 1500.0, 0.0)]),
+                way(2, "service", &[(3, -500.0, 30.0), (4, 1500.0, 30.0)]),
+            ],
+            &[],
+        );
+        let stroke: Vec<Coord> = (0..=66)
+            .map(|i| {
+                let x = 15.0 * f64::from(i);
+                at(
+                    x,
+                    if (x / 200.0) as i32 % 2 == 0 {
+                        9.0
+                    } else {
+                        21.0
+                    },
+                )
             })
-            .fold(f64::INFINITY, f64::min)
+            .collect();
+        let r = g.match_stroke(&stroke, 50.0);
+        assert!(r.free_ranges.is_empty());
+        let ys: HashSet<i64> = r
+            .path
+            .iter()
+            .map(|p| ((p[1] - ORIGIN[1]) * M_PER_DEG).round() as i64)
+            .collect();
+        assert_eq!(ys.len(), 1, "steps between them: {ys:?}");
+    }
+
+    #[test]
+    fn keeps_every_way_among_the_nearest_points() {
+        // A way that winds three times round the point, 10-28 m from it,
+        // and a straight one 40 m away.
+        let spiral: Vec<(i64, f64, f64)> = (0..37)
+            .map(|i| {
+                let (a, r) = (f64::from(i) * PI / 6.0, 10.0 + 0.5 * f64::from(i));
+                (i64::from(i), r * a.cos(), r * a.sin())
+            })
+            .collect();
+        let g = graph(
+            vec![
+                way(1, "path", &spiral),
+                way(2, "path", &[(100, -200.0, -40.0), (101, 200.0, -40.0)]),
+            ],
+            &[],
+        );
+        let found = g.candidates(at(0.0, 0.0), 100.0);
+        // The spiral alone has more points nearer than the straight way
+        // than are kept.
+        assert!(found.iter().filter(|(d, _)| *d < 39.0).count() > MAX_CANDIDATES);
+        assert!(
+            found[..MAX_CANDIDATES]
+                .iter()
+                .any(|(_, s)| near(s.at, at(0.0, -40.0))),
+            "{found:?}"
+        );
+        assert!(found[0].0 < 10.0, "{:?}", found[0]);
+    }
+
+    fn line(points: &[(f64, f64)], free_ranges: Vec<[usize; 2]>) -> Routed {
+        let path: Vec<Coord> = points.iter().map(|&(x, y)| at(x, y)).collect();
+        let meters = path
+            .windows(2)
+            .map(|w| haversine(w[0], w[1]))
+            .sum::<f64>()
+            .round();
+        Routed {
+            path,
+            meters,
+            free_ranges,
+        }
+    }
+
+    #[test]
+    fn drops_short_out_and_backs() {
+        let nub = drop_nubs(
+            line(
+                &[
+                    (0.0, 0.0),
+                    (100.0, 0.0),
+                    (100.0, 20.0),
+                    (100.0, 0.0),
+                    (200.0, 0.0),
+                ],
+                vec![],
+            ),
+            &[],
+        );
+        assert_eq!(nub.path, vec![at(0.0, 0.0), at(100.0, 0.0), at(200.0, 0.0)]);
+        assert_eq!(nub.meters, 200.0);
+
+        // Free lines stay, and so do the indices of those after the nub.
+        let with_free = drop_nubs(
+            line(
+                &[
+                    (0.0, 0.0),
+                    (100.0, 0.0),
+                    (100.0, 20.0),
+                    (100.0, 0.0),
+                    (200.0, 0.0),
+                    (200.0, 100.0),
+                ],
+                vec![[4, 5]],
+            ),
+            &[],
+        );
+        assert_eq!(with_free.free_ranges, vec![[2, 3]]);
+        let in_free = line(
+            &[(0.0, 0.0), (100.0, 0.0), (100.0, 20.0), (100.0, 0.0)],
+            vec![[1, 3]],
+        );
+        assert_eq!(drop_nubs(in_free.clone(), &[]), in_free);
+    }
+
+    #[test]
+    fn keeps_long_out_and_backs_and_loops() {
+        let long = line(
+            &[
+                (0.0, 0.0),
+                (100.0, 0.0),
+                (100.0, 50.0),
+                (100.0, 0.0),
+                (200.0, 0.0),
+            ],
+            vec![],
+        );
+        assert_eq!(drop_nubs(long.clone(), &[]), long);
+        // Out and back in short steps: each step back alone looks like a nub.
+        let steps: Vec<(f64, f64)> = [0.0, 10.0, 20.0, 30.0, 40.0, 30.0, 20.0, 10.0, 0.0]
+            .iter()
+            .map(|&y| (100.0, y))
+            .collect();
+        let stepped = line(
+            &[&[(0.0, 0.0)][..], &steps, &[(200.0, 0.0)]].concat(),
+            vec![],
+        );
+        assert_eq!(drop_nubs(stepped.clone(), &[]), stepped);
+        // A small loop that comes back to where it left is not retraced.
+        let lp = line(
+            &[
+                (0.0, 0.0),
+                (100.0, 0.0),
+                (110.0, 15.0),
+                (90.0, 15.0),
+                (100.0, 0.0),
+                (200.0, 0.0),
+            ],
+            vec![],
+        );
+        assert_eq!(drop_nubs(lp.clone(), &[]), lp);
+        // A short out-and-back that was traced, turning back at its end.
+        let walked = line(
+            &[
+                (0.0, 0.0),
+                (100.0, 0.0),
+                (100.0, 20.0),
+                (100.0, 0.0),
+                (200.0, 0.0),
+            ],
+            vec![],
+        );
+        let traced = resample(
+            &[
+                at(0.0, 2.0),
+                at(98.0, 2.0),
+                at(98.0, 22.0),
+                at(102.0, 22.0),
+                at(102.0, 2.0),
+                at(200.0, 2.0),
+            ],
+            SAMPLE_M,
+        );
+        assert_eq!(drop_nubs(walked.clone(), &traced), walked);
+    }
+
+    #[test]
+    fn goes_on_along_trails_from_where_the_line_ends() {
+        let g = graph(
+            vec![way(
+                1,
+                "path",
+                &[(1, 0.0, 0.0), (2, 1000.0, 0.0), (3, 1000.0, 1000.0)],
+            )],
+            &[],
+        );
+        let stroke = [at(1003.0, 200.0), at(1003.0, 800.0)];
+        let r = g.continue_stroke(at(0.0, 0.0), &stroke, 25.0);
+        assert!(r.free_ranges.is_empty(), "{:?}", r.free_ranges);
+        assert_eq!(r.path[0], at(0.0, 0.0));
+        assert!(r.path.iter().any(|&p| near(p, at(1000.0, 0.0))));
+        assert!((r.meters - 1800.0).abs() <= 2.0, "{}", r.meters);
+
+        // Drawn on from the end: the same as tracing from it.
+        let on = g.continue_stroke(
+            at(1000.0, 200.0),
+            &[at(1003.0, 205.0), at(1003.0, 800.0)],
+            25.0,
+        );
+        assert_eq!(on.path[0], at(1000.0, 200.0));
+        assert!((on.meters - 600.0).abs() <= 1.0, "{}", on.meters);
+
+        // No trail to it: a free line, as with placed points.
+        let off = g.continue_stroke(at(0.0, 500.0), &stroke, 25.0);
+        assert_eq!(off.free_ranges, vec![[0, 1]]);
     }
 
     /// Routes the walking steps of M0's 2026-11-28 trip through a

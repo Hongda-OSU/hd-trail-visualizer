@@ -106,7 +106,7 @@ export function useTripEditor(openFile: string) {
       asked.current.add(upTo);
       const reply =
         ask.kind === "match"
-          ? api.matchStroke(parkId, ask.points, ask.snapM)
+          ? api.matchStroke(parkId, ask.points, ask.snapM, ask.from)
           : api.route(parkId, ask.points, ask.snapM);
       reply.then(
         (routed) => {

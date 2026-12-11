@@ -67,9 +67,13 @@ export const api = {
   /** Joins placed points along the park's trails; points farther than `snapMeters` from a trail stay put. */
   route: (parkId: string, points: LngLat[], snapMeters: number) =>
     invoke<Routed>("route", { parkId, points, snapMeters }),
-  /** Snaps a traced line onto the trails it follows; parts farther than `snapMeters` stay as traced. */
-  matchStroke: (parkId: string, stroke: LngLat[], snapMeters: number) =>
-    invoke<Routed>("match_stroke", { parkId, stroke, snapMeters }),
+  /**
+   * Snaps a traced line onto the trails it follows; parts farther than `snapMeters` stay as traced.
+   * Given `from`, where the line before it ends, the line goes on from there: along trails if it
+   * starts farther away.
+   */
+  matchStroke: (parkId: string, stroke: LngLat[], snapMeters: number, from?: LngLat) =>
+    invoke<Routed>("match_stroke", { parkId, stroke, snapMeters, from: from ?? null }),
   /** The track in a GPX file's text, thinned to about 10 m apart; rejects a file with no track in the park. */
   readGpx: (parkId: string, text: string) => invoke<LngLat[]>("read_gpx", { parkId, text }),
   /** While set, closing the window or quitting asks the page first, through onCloseRequest. */

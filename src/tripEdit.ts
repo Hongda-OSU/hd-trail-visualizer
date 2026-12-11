@@ -17,7 +17,7 @@ export interface EditStep extends Step {
 }
 
 /**
- * One stroke of a traced walk. Each snaps on its own, as far as 25
+ * One stroke of a traced walk. Each snaps on its own, as far as 50
  * pixels reached when it was drawn, so a stroke drawn again zoomed in
  * snaps closer, and later strokes leave the line before them alone.
  */
@@ -35,6 +35,8 @@ export interface RouteAsk {
   /** `route` joins placed points; `match` snaps a stroke. */
   kind: "route" | "match";
   points: LngLat[];
+  /** For `match`: where the line before the stroke ends, which the stroke goes on from. */
+  from?: LngLat;
   snapM: number;
   /** The step's `points` the line reaches once the reply is on. */
   upTo: LngLat[];
@@ -176,13 +178,9 @@ export function nextRoute(s: EditStep): RouteAsk | null {
   const i = s.strokes.findIndex((st) => st.upTo === s.routedFor) + 1;
   const stroke = s.strokes[i];
   const from = i === 0 ? stroke.from : last(s.path);
-  return {
-    kind: "match",
-    points: from ? [from, ...stroke.drawn] : stroke.drawn,
-    snapM: stroke.snapM,
-    upTo: stroke.upTo,
-    append: i > 0,
-  };
+  const ask: RouteAsk = { kind: "match", points: stroke.drawn, snapM: stroke.snapM, upTo: stroke.upTo, append: i > 0 };
+  if (from) ask.from = from;
+  return ask;
 }
 
 /** The line so far with `run` joined on at its end; a wider gap between them is a free line, as Rust joins runs. */
