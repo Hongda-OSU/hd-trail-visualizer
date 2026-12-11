@@ -15,9 +15,9 @@ use tauri::image::Image;
 use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::menu::{Menu, MenuItem, MenuItemKind};
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent, Wry};
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 use trips::{Trip, TripEntry, TripFile};
 
@@ -183,6 +183,16 @@ fn header<'a>(request: &'a Request<'_>, name: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("导出请求缺少 {name}"))
 }
 
+/// A file dialog over `window` that starts in Downloads, so exports
+/// land in one place unless moved on purpose.
+fn export_dialog(window: &Window) -> FileDialogBuilder<Wry> {
+    let dialog = window.dialog().file().set_parent(window);
+    match window.path().download_dir() {
+        Ok(dir) => dialog.set_directory(dir),
+        Err(_) => dialog,
+    }
+}
+
 /// Asks where to save a picture of the trip in file `x-trip-file`,
 /// offering a name with its `x-style` and `x-format`, and saves the bytes
 /// sent there. The path saved to, or none when the dialog is cancelled.
@@ -195,10 +205,7 @@ async fn export_picture(window: Window, request: Request<'_>) -> Result<Option<S
         format,
     )?;
     let bytes = raw_body(&request)?;
-    let Some(path) = window
-        .dialog()
-        .file()
-        .set_parent(&window)
+    let Some(path) = export_dialog(&window)
         .set_file_name(name)
         .add_filter(format.to_uppercase(), &[format])
         .set_can_create_directories(true)
@@ -218,10 +225,7 @@ async fn export_picture(window: Window, request: Request<'_>) -> Result<Option<S
 /// cancelled.
 #[tauri::command]
 async fn export_trip(window: Window, file: String) -> Result<Option<String>, String> {
-    let Some(dir) = window
-        .dialog()
-        .file()
-        .set_parent(&window)
+    let Some(dir) = export_dialog(&window)
         .set_title("选一个文件夹，放 trips 和 parks")
         .set_can_create_directories(true)
         .blocking_pick_folder()
