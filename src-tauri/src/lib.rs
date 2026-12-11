@@ -1,3 +1,4 @@
+mod export;
 mod gpx;
 mod park;
 mod routing;
@@ -10,10 +11,13 @@ use std::time::Duration;
 
 use park::{Candidate, Park, ParkSummary, Progress};
 use routing::{Coord, Graph, Routed};
-use tauri::ipc::Channel;
+use tauri::image::Image;
+use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::menu::{Menu, MenuItem, MenuItemKind};
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 use trips::{Trip, TripEntry, TripFile};
 
@@ -163,6 +167,91 @@ fn save_trip(file: String, trip: Trip) -> Result<TripFile, String> {
     trips::save(&trips::dir(), &file, trip)
 }
 
+/// The bytes a command was sent as they are, not as JSON: a picture.
+fn raw_body<'a>(request: &'a Request<'_>) -> Result<&'a [u8], String> {
+    match request.body() {
+        InvokeBody::Raw(bytes) => Ok(bytes),
+        InvokeBody::Json(_) => Err("图片数据的格式不对".into()),
+    }
+}
+
+fn header<'a>(request: &'a Request<'_>, name: &str) -> Result<&'a str, String> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| format!("导出请求缺少 {name}"))
+}
+
+/// Asks where to save a picture of the trip in file `x-trip-file`,
+/// offering a name with its `x-style` and `x-format`, and saves the bytes
+/// sent there. The path saved to, or none when the dialog is cancelled.
+#[tauri::command]
+async fn export_picture(window: Window, request: Request<'_>) -> Result<Option<String>, String> {
+    let format = header(&request, "x-format")?;
+    let name = export::picture_name(
+        header(&request, "x-trip-file")?,
+        header(&request, "x-style")?,
+        format,
+    )?;
+    let bytes = raw_body(&request)?;
+    let Some(path) = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_file_name(name)
+        .add_filter(format.to_uppercase(), &[format])
+        .set_can_create_directories(true)
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| format!("无效的保存位置：{e}"))?;
+    export::save_picture(&path, bytes)?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// Asks for a folder and copies trip `file` and its park into its
+/// `trips/` and `parks/`. The folder, or none when the dialog is
+/// cancelled.
+#[tauri::command]
+async fn export_trip(window: Window, file: String) -> Result<Option<String>, String> {
+    let Some(dir) = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("选一个文件夹，放 trips 和 parks")
+        .set_can_create_directories(true)
+        .blocking_pick_folder()
+    else {
+        return Ok(None);
+    };
+    let dir = dir.into_path().map_err(|e| format!("无效的文件夹：{e}"))?;
+    export::copy_trip(&trips::dir(), &park::dir(), &file, &dir)?;
+    Ok(Some(dir.display().to_string()))
+}
+
+/// Puts the picture sent, `x-width` × `x-height` RGBA pixels, on the
+/// clipboard.
+#[tauri::command]
+fn copy_picture(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    let size = |name: &str| -> Result<u32, String> {
+        header(&request, name)?
+            .parse()
+            .map_err(|_| format!("导出请求的 {name} 无效"))
+    };
+    let (width, height) = (size("x-width")?, size("x-height")?);
+    let rgba = raw_body(&request)?;
+    if width == 0 || height == 0 || rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 {
+        return Err("图片数据不完整，没有复制".into());
+    }
+    app.clipboard()
+        .write_image(&Image::new(rgba, width, height))
+        .map_err(|e| format!("复制图片失败：{e}"))
+}
+
 /// Whether the open trip has changes its file does not hold yet.
 #[tauri::command]
 fn set_unsaved(unsaved: bool) {
@@ -212,6 +301,8 @@ pub fn run() {
     tauri::Builder::default()
         // Reopens the window where it was last closed, on the same screen.
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(OpenGraph::default())
         .setup(|app| {
             app.set_menu(app_menu(app.handle())?)?;
@@ -262,6 +353,9 @@ pub fn run() {
             load_trip,
             create_trip,
             save_trip,
+            export_picture,
+            export_trip,
+            copy_picture,
             set_unsaved,
             quit_anyway
         ])

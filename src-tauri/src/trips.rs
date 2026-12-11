@@ -229,19 +229,29 @@ pub fn save(dir: &Path, file: &str, mut trip: Trip) -> Result<TripFile, String> 
 /// Errors unless `path` is missing or holds trip `id`, so a mixed-up
 /// file name never overwrites another trip.
 fn refuse_other_trip(path: &Path, id: &str) -> Result<(), String> {
+    match id_in(path)? {
+        Some(other) if other != id => Err("这个文件里是另一个出行，没有保存".into()),
+        _ => Ok(()),
+    }
+}
+
+/// The id of the trip in `path`: none when there is no file, and empty
+/// when the file holds no trip id.
+pub fn id_in(path: &Path) -> Result<Option<String>, String> {
     #[derive(Deserialize)]
     struct Id {
         id: String,
     }
     let bytes = match fs::read(path) {
         Ok(b) => b,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("读不到出行文件：{e}")),
     };
-    match serde_json::from_slice::<Id>(&bytes) {
-        Ok(other) if other.id == id => Ok(()),
-        _ => Err("这个文件里是另一个出行，没有保存".into()),
-    }
+    Ok(Some(
+        serde_json::from_slice::<Id>(&bytes)
+            .map(|t| t.id)
+            .unwrap_or_default(),
+    ))
 }
 
 fn write(dir: &Path, file: &str, trip: &Trip) -> Result<(), String> {
@@ -249,7 +259,8 @@ fn write(dir: &Path, file: &str, trip: &Trip) -> Result<(), String> {
     store::write_atomic(&path(dir, file)?, &bytes).map_err(|e| format!("保存出行失败：{e}"))
 }
 
-fn path(dir: &Path, file: &str) -> Result<PathBuf, String> {
+/// Trip file `file` in `dir`, for a name without `.json`.
+pub fn path(dir: &Path, file: &str) -> Result<PathBuf, String> {
     // Names come from the front end: stay inside the trips folder.
     let ok = !file.is_empty() && !file.starts_with('.') && !file.contains(['/', '\\']);
     ok.then(|| dir.join(format!("{file}.json")))

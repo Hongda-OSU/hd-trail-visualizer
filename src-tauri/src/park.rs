@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -115,18 +115,23 @@ pub fn osm_id_of(park_id: &str) -> Option<String> {
     ok.then(|| format!("{kind}/{num}"))
 }
 
-fn parks_dir() -> PathBuf {
+pub fn dir() -> PathBuf {
     store::data_dir().join("parks")
 }
 
-fn park_path(id: &str) -> Result<PathBuf, String> {
+/// Park `id`'s file in `dir`.
+pub fn path_in(dir: &Path, id: &str) -> Result<PathBuf, String> {
     // Ids come from the front end: only accept the shape we make.
     osm_id_of(id).ok_or_else(|| format!("无效的公园 id：{id}"))?;
-    Ok(parks_dir().join(format!("{id}.json")))
+    Ok(dir.join(format!("{id}.json")))
+}
+
+fn park_path(id: &str) -> Result<PathBuf, String> {
+    path_in(&dir(), id)
 }
 
 pub fn list() -> Result<Vec<ParkSummary>, String> {
-    let dir = parks_dir();
+    let dir = dir();
     let entries = match fs::read_dir(&dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
