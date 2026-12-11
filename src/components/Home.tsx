@@ -29,7 +29,7 @@ const styles = stylex.create({
     paddingTop: 0,
     paddingBottom: 20,
     paddingInline: 12,
-    backgroundColor: colors.surface2,
+    backgroundColor: colors.bar,
     borderRightWidth: 1,
     borderRightStyle: "solid",
     borderRightColor: colors.border,
