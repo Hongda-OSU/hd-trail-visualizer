@@ -15,8 +15,14 @@ use crate::park::{Park, ROAD_HIGHWAYS};
 /// `[longitude, latitude]`.
 pub type Coord = [f64; 2];
 
-/// A way along the network and its length in metres.
-type Way = (Vec<Coord>, f64);
+/// A way along the network.
+#[derive(Clone)]
+struct Way {
+    path: Vec<Coord>,
+    meters: f64,
+    /// How many of its metres are road (see `Segment::road`).
+    road_m: f64,
+}
 
 const EARTH_RADIUS_M: f64 = 6_371_000.0;
 /// Metres per degree of latitude.
@@ -54,6 +60,15 @@ const BRIDGE_M: f64 = 50.0;
 /// trail that run side by side keeps to one instead of stepping back
 /// and forth between them.
 const BRIDGE_COST: f64 = 6.0;
+/// What each metre of road (see `Segment::road`) on a way between
+/// neighbouring samples costs a traced line, for each metre of its snap
+/// radius. The wider the reach, the looser the hand: it cannot follow
+/// every bend of a trail, and a straight road beside the trail fits its
+/// line better. At the 200 m that 50 pixels reach zoomed far out, a road
+/// costs 4 m a metre, as much more than a trail as in routing (see
+/// `ROAD_FACTOR`); at a watch track's 30 m, 0.6 m, so a line that does
+/// follow a road keeps to it.
+const ROAD_COST: f64 = (ROAD_FACTOR - 1.0) / 200.0;
 /// A line that goes on from where the line before it ends and starts
 /// farther away than this is joined to it along trails.
 const CONTINUE_M: f64 = SAMPLE_M;
@@ -238,7 +253,7 @@ impl Graph {
                 .zip(snap)
                 .and_then(|(from, to)| self.paths_from(from, &[to], f64::INFINITY).pop().flatten());
             match way {
-                Some((path, meters)) => out.extend(&path, meters, false),
+                Some(way) => out.extend(&way.path, way.meters, false),
                 None => out.jump(snap.map_or(p, |s| s.at)),
             }
             last = snap;
@@ -272,8 +287,8 @@ impl Graph {
             }
             let (first, ways, next) = self.best_run(&samples, &near, i, snap_m);
             out.jump(first.at);
-            for (path, meters) in ways {
-                out.extend(&path, meters, false);
+            for way in ways {
+                out.extend(&way.path, way.meters, false);
             }
             i = next;
         }
@@ -309,8 +324,9 @@ impl Graph {
     /// neighbouring points differs in length from the line between
     /// their samples (Viterbi, as in Newson and Krumm's map matching),
     /// plus what the way adds to the straight line between its points
-    /// (see `DETOUR_COST`). Two points the network does not join closer
-    /// than a detour may be joined straight (see `BRIDGE_M`). Looking at
+    /// (see `DETOUR_COST`) and what its road costs (see `ROAD_COST`).
+    /// Two points the network does not join closer than a detour may be
+    /// joined straight (see `BRIDGE_M`). Looking at
     /// the whole run keeps a line on the trail it follows, even where its
     /// first samples lie nearer another trail, and a trail that turns
     /// where the line turns is not taken for a detour. The run ends
@@ -348,14 +364,20 @@ impl Graph {
                 {
                     let to = targets[k];
                     let straight = haversine(from.at, to.at);
-                    let (cost, way) = match way.filter(|w| w.1 <= limit(&to)) {
+                    let (cost, way) = match way.filter(|w| w.meters <= limit(&to)) {
                         Some(way) => (
-                            (way.1 - traced).abs() + DETOUR_COST * (way.1 - straight).max(0.0),
+                            (way.meters - traced).abs()
+                                + DETOUR_COST * (way.meters - straight).max(0.0)
+                                + ROAD_COST * snap_m * way.road_m,
                             way,
                         ),
                         None if straight <= BRIDGE_M => (
                             (straight - traced).abs() + BRIDGE_COST * straight,
-                            (vec![from.at, to.at], straight),
+                            Way {
+                                path: vec![from.at, to.at],
+                                meters: straight,
+                                road_m: 0.0,
+                            },
                         ),
                         None => continue,
                     };
@@ -558,19 +580,28 @@ impl Graph {
             v = u;
         }
         steps.reverse();
-        let (mut meters, mut road_run) = (0.0, 0.0);
+        let (mut meters, mut road_m, mut road_run) = (0.0, 0.0, 0.0);
         let mut path = vec![from];
         for (v, s, share) in steps {
             let seg = &self.segments[s];
             let m = seg.meters * share;
-            road_run = if seg.road { road_run + m } else { 0.0 };
+            if seg.road {
+                road_m += m;
+                road_run += m;
+            } else {
+                road_run = 0.0;
+            }
             if road_run > MAX_ROAD_RUN_M {
                 return None;
             }
             meters += m;
             path.push(if v == dst { to } else { self.nodes[v] });
         }
-        (meters <= max_m).then_some((path, meters))
+        (meters <= max_m).then_some(Way {
+            path,
+            meters,
+            road_m,
+        })
     }
 
     /// Metres east and north of the map origin, flat at park scale.
@@ -1205,6 +1236,38 @@ mod tests {
             .map(|p| ((p[1] - ORIGIN[1]) * M_PER_DEG).round() as i64)
             .collect();
         assert_eq!(ys.len(), 1, "steps between them: {ys:?}");
+    }
+
+    #[test]
+    fn keeps_off_a_road_a_loose_line_runs_beside() {
+        // A trail that zigzags 10 m either side of y = 0, and a straight
+        // road at y = 60, as long as a straight line drawn beside it.
+        let trail: Vec<(i64, f64, f64)> = (0..=100)
+            .map(|i| {
+                let y = if i % 2 == 0 { -10.0 } else { 10.0 };
+                (100 + i64::from(i), -500.0 + 20.0 * f64::from(i), y)
+            })
+            .collect();
+        let g = graph(
+            vec![
+                way(1, "path", &trail),
+                way(2, "service", &[(1, -500.0, 60.0), (2, 1500.0, 60.0)]),
+            ],
+            &[],
+        );
+        let on_road = |y: f64, snap_m: f64| -> usize {
+            let stroke: Vec<Coord> = (0..=66).map(|i| at(15.0 * f64::from(i), y)).collect();
+            let r = g.match_stroke(&stroke, snap_m);
+            assert!(r.free_ranges.is_empty());
+            r.path
+                .iter()
+                .filter(|p| ((p[1] - ORIGIN[1]) * M_PER_DEG - 60.0).abs() < 0.5)
+                .count()
+        };
+        // Drawn zoomed far out, nearer the trail: the trail.
+        assert_eq!(on_road(25.0, 200.0), 0);
+        // Drawn zoomed in, nearer the road: the road.
+        assert_eq!(on_road(45.0, 50.0), 67);
     }
 
     #[test]
