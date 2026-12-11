@@ -17,6 +17,7 @@
     "@tauri-apps/api": "^2",
     "d3-selection": "^3.0.1",
     "d3-zoom": "^3.0.1",
+    "harfbuzzjs": "^1.6.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "roughjs": "^4.6.6"

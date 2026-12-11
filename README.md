@@ -21,7 +21,7 @@ Work in progress: parks, the hand-drawn map and drawing trips work; exporting im
 - Map drawing: rough.js (SVG), d3-zoom
 - Core: Rust (park search, download and simplification, routing along trails, GPX tracks, trip files)
 - Map data: OpenStreetMap via Nominatim, Photon and Overpass
-- Map fonts: Patrick Hand and ZCOOL KuaiLe (SIL Open Font License), bundled in `src/assets/fonts`
+- Map fonts: Patrick Hand and ZCOOL KuaiLe (SIL Open Font License), bundled in `src/assets/fonts`; harfbuzzjs cuts them down to embed in exported SVGs
 
 ## Getting Started
 
