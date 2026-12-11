@@ -104,13 +104,17 @@ const HALO = 3;
 export const ASCENT = 0.8;
 export const DESCENT = 0.25;
 
-function fontSize(style: MapStyle, s: string, size: number): number {
+/** The size `s` is set at in `style`: Chinese may be drawn bigger. */
+export function fontSize(style: MapStyle, s: string, size: number): number {
   return size * (HAN.test(s) ? style.zhScale : 1);
 }
 
-/** The width of `s` in ems, set as a `halo` sets it. */
-export function textWidth(style: MapStyle, s: string): number {
-  const zhFirst = HAN.test(s) && style.mixedZhFirst;
+/**
+ * The width of `s` in ems, set as a `halo` sets it; with `like`, in the
+ * fonts `like` is set in, for a line wrapped out of a longer text.
+ */
+export function textWidth(style: MapStyle, s: string, like = s): number {
+  const zhFirst = HAN.test(like) && style.mixedZhFirst;
   const ascii = ASCII_WIDTHS[zhFirst ? style.zh : style.latin];
   let w = 0;
   for (const ch of s) {

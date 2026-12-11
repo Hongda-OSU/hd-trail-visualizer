@@ -31,7 +31,7 @@ const MARGIN = 4;
 /** Cell size of the grid that finds points under a label. */
 const CELL = 32;
 
-function overlaps(a: Box, b: Box): boolean {
+export function overlaps(a: Box, b: Box): boolean {
   return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 }
 

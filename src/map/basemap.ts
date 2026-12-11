@@ -6,7 +6,7 @@ import { inSmallNetwork, length, pointAt, simplify, type XY } from "./geometry";
 import { PX_PER_M, makeProjection, type Projection } from "./projection";
 import type { MapStyle } from "./styles";
 import { placeLabels, type Label, type Spot } from "./labels";
-import { ASCENT, DESCENT, Pen, attrs, textWidth } from "./svg";
+import { ASCENT, DESCENT, Pen, attrs, textWidth, type Box } from "./svg";
 import { renderTrip, walkedSegments, type TripDrawing } from "./trip";
 import { TRAIL_HIGHWAYS, type BBox, type Feature, type LngLat, type Park, type Route } from "./types";
 
@@ -57,6 +57,8 @@ export interface BaseMapOptions {
    * Default 1, the scale exports use.
    */
   zoom?: number;
+  /** Where names and step numbers must not go: an export's scale bar, say. */
+  avoid?: Box[];
 }
 
 export function routeLabel(r: Route): string | null {
@@ -279,7 +281,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     });
   });
 
-  const trip = options.trip && renderTrip(options.trip, proj, style, pen, waterRings);
+  const trip = options.trip && renderTrip(options.trip, proj, style, pen, waterRings, options.avoid);
 
   // Names, most important first, each once: the trip's pins, the trails
   // it walks, the park's routes, then lakes, within each the biggest
@@ -333,7 +335,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     const room = Math.max(...pieces.map(length));
     if (room >= textWidth(style, name) * TRAIL_SIZE) add(name, TRAIL_SIZE, style.muted, lineSpots(pieces, TRAIL_SIZE));
   }
-  const placed = placeLabels(style, labels, W, H, trip?.avoid, trip?.keepOff);
+  const placed = placeLabels(style, labels, W, H, [...(trip?.avoid ?? []), ...(options.avoid ?? [])], trip?.keepOff);
 
   const svg =
     `<g class="basemap">` +

@@ -40,3 +40,11 @@ export function expandBBox([w, s, e, n]: BBox, m: number): BBox {
   const dlon = dlat / Math.cos((((s + n) / 2) * Math.PI) / 180);
   return [w - dlon, s - dlat, e + dlon, n + dlat];
 }
+
+/** The frame `makeProjection` draws `width` × `height` px around `center` at `pxPerM`. */
+export function frameAround([lon, lat]: LngLat, width: number, height: number, pxPerM: number): BBox {
+  const k = M_PER_DEG * pxPerM;
+  const dlat = height / 2 / k;
+  const dlon = width / 2 / (Math.cos((lat * Math.PI) / 180) * k);
+  return [lon - dlon, lat - dlat, lon + dlon, lat + dlat];
+}

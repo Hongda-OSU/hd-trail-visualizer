@@ -2,7 +2,7 @@
 // the parameters of the M0 prototype. Sizes are in pixels at any zoom.
 
 import { along, distToSegment, inside, type XY } from "./geometry";
-import type { Label, Spot } from "./labels";
+import { overlaps, type Label, type Spot } from "./labels";
 import type { Projection } from "./projection";
 import type { MapStyle } from "./styles";
 import { ASCENT, DESCENT, attrs, fontFamily, type Box, type Pen } from "./svg";
@@ -167,13 +167,18 @@ function distToRing(p: XY, ring: XY[]): number {
   return d;
 }
 
-/** `lakes`: the water on the map, its outlines in the map's pixels. */
+/**
+ * `lakes`: the water on the map, its outlines in the map's pixels.
+ * `keepClear`: where step numbers must not go, such as an export's
+ * scale bar.
+ */
 export function renderTrip(
   trip: TripDrawing,
   proj: Projection,
   style: MapStyle,
   pen: Pen,
   lakes: { name?: string; ring: XY[] }[] = [],
+  keepClear: Box[] = [],
 ): TripLayers {
   const R = style.roughness;
   const pinsAt = trip.pins.map((p) => proj.project(p.lngLat));
@@ -207,7 +212,12 @@ export function renderTrip(
     }
     const placed = badges.map((b) => b.at);
     const at =
-      tries.find((p) => far(p, placed, BADGE + GAP) && far(p, pinsAt, (BADGE + PIN_DOT) / 2 + GAP)) ?? tries[0];
+      tries.find(
+        (p) =>
+          far(p, placed, BADGE + GAP) &&
+          far(p, pinsAt, (BADGE + PIN_DOT) / 2 + GAP) &&
+          keepClear.every((b) => !overlaps(box(p, BADGE / 2 + GAP), b)),
+      ) ?? tries[0];
     const color = step.mode === "walk" ? style.walk.stroke : style.drive.stroke;
     badges.push({ n: i + 1, at, color });
     return { step, path };
