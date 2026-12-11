@@ -410,6 +410,8 @@ export function useTripEditor(openFile: string) {
     file,
     loadError,
     trip: editing?.trip ?? null,
+    /** The trip as its file holds it once saved: complete steps only. */
+    asSaved: payload,
     steps: steps ?? [],
     pins: pins ?? [],
     /** The selected step's key. */

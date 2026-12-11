@@ -1,6 +1,6 @@
 // A trip over its park's map, open for editing: trace walks or place
 // points, drag them, add, split, rub out and delete steps, add pins,
-// write notes, undo.
+// write notes, undo; and from there, its export page.
 // It saves itself, and asks first when going back, closing the window
 // or quitting would lose something.
 import { useEffect, useMemo, useState } from "react";
@@ -8,11 +8,13 @@ import * as stylex from "@stylexjs/stylex";
 import { api, day, errorText, osmIdOf } from "../api";
 import type { Parks } from "../hooks/useParks";
 import { useTripEditor } from "../hooks/useTripEditor";
+import { finishedSteps } from "../map/export";
 import { crayon } from "../map/styles";
 import type { LngLat, Park, Pin } from "../map/types";
 import { canPlace, canTrace, drawable } from "../tripEdit";
 import { Button, Dialog, Icon, ui } from "../ui";
 import { DownloadStatus } from "./DownloadStatus";
+import { ExportView } from "./ExportView";
 import { MapCanvas, type Handle, type Mark } from "./MapCanvas";
 import { mapPage } from "./ParkMap";
 import { StepList } from "./StepList";
@@ -35,6 +37,7 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
   const [parkError, setParkError] = useState<string | null>(null);
   /** What the confirm dialog would do on 仍然…, when it is open. */
   const [leaving, setLeaving] = useState<"back" | "quit" | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const parkId = trip?.parkId;
   const revision = parkId ? (parks.revisions[parkId] ?? 0) : 0;
@@ -56,11 +59,13 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
 
   // ⌘Z undoes an edit on the map, and Esc stops waiting for a click to
   // split a walk or place a pin, or puts away a tool; in a text box ⌘Z
-  // undoes the typing, and under a dialog both wait.
+  // undoes the typing, and under a dialog both wait. On the export page
+  // Esc goes back to editing.
   const { cancelPick } = editor;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof Element && e.target.closest("input, textarea, select, dialog")) return;
+      if (exporting) return e.key === "Escape" ? setExporting(false) : undefined;
       if (e.key === "Escape") return cancelPick();
       if (!e.metaKey || e.shiftKey || e.key.toLowerCase() !== "z") return;
       e.preventDefault();
@@ -68,7 +73,7 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, cancelPick]);
+  }, [undo, cancelPick, exporting]);
 
   // The selected step's placed points can be dragged, once it is no
   // longer a walk that could be traced: a stroke begins where the walk
@@ -121,6 +126,13 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
     if (await flush()) onBack();
     else setLeaving("back");
   };
+  const { asSaved } = editor;
+  const canExport = !!asSaved && finishedSteps(asSaved.steps).length > 0;
+  // The export page shows the trip as its file holds it, so save first.
+  const openExport = async () => {
+    await flush();
+    setExporting(true);
+  };
 
   // Rust asks the page before the window closes or the app quits.
   const unsaved = editor.unsaved !== null;
@@ -142,6 +154,42 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
       void api.setUnsaved(false);
     };
   }, [flush]);
+
+  const leaveDialog = leaving && (
+    <Dialog labelledBy="leave-title" onClose={() => setLeaving(null)}>
+      <div {...stylex.props(ui.dialogBody)}>
+        <h2 id="leave-title" {...stylex.props(ui.dialogTitle)}>
+          {leaving === "back" ? "离开这次出行？" : "退出 App？"}
+        </h2>
+        <p {...stylex.props(styles.lost)}>
+          {editor.unsaved ?? "改动还没保存完。"}现在{leaving === "back" ? "离开" : "退出"}，这些会丢掉。
+        </p>
+        <div {...stylex.props(ui.dialogActions)}>
+          <Button onClick={() => (leaving === "back" ? onBack() : void api.quitAnyway())}>
+            {leaving === "back" ? "仍然离开" : "仍然退出"}
+          </Button>
+          <Button variant="primary" data-autofocus onClick={() => setLeaving(null)}>
+            留下
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+
+  if (exporting && trip && park && asSaved) {
+    return (
+      <>
+        <ExportView
+          file={editor.file}
+          park={park}
+          trip={asSaved}
+          saveError={editor.saveError}
+          onBack={() => setExporting(false)}
+        />
+        {leaveDialog}
+      </>
+    );
+  }
 
   // What shows in place of the map until it can be drawn.
   let waiting;
@@ -187,6 +235,14 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
           <Icon name="undo" />
           撤销
         </Button>
+        <Button
+          disabled={!canExport || !park}
+          title={canExport ? "导出图片或 trip.json" : "还没有画完的路线"}
+          onClick={openExport}
+        >
+          <Icon name="share" />
+          导出
+        </Button>
       </header>
       <div {...stylex.props(styles.body)}>
         {trip && park ? (
@@ -213,26 +269,7 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
         <span>{park ? `${park.name} · ${park.osmId} · OSM 数据 ${day(park.osmBase)}` : ""}</span>
         <span>© OpenStreetMap contributors</span>
       </footer>
-      {leaving && (
-        <Dialog labelledBy="leave-title" onClose={() => setLeaving(null)}>
-          <div {...stylex.props(ui.dialogBody)}>
-            <h2 id="leave-title" {...stylex.props(ui.dialogTitle)}>
-              {leaving === "back" ? "离开这次出行？" : "退出 App？"}
-            </h2>
-            <p {...stylex.props(styles.lost)}>
-              {editor.unsaved ?? "改动还没保存完。"}现在{leaving === "back" ? "离开" : "退出"}，这些会丢掉。
-            </p>
-            <div {...stylex.props(ui.dialogActions)}>
-              <Button onClick={() => (leaving === "back" ? onBack() : void api.quitAnyway())}>
-                {leaving === "back" ? "仍然离开" : "仍然退出"}
-              </Button>
-              <Button variant="primary" data-autofocus onClick={() => setLeaving(null)}>
-                留下
-              </Button>
-            </div>
-          </div>
-        </Dialog>
-      )}
+      {leaveDialog}
     </div>
   );
 }

@@ -15,6 +15,8 @@ const PATHS = {
     "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M20 4L8.1 15.9 M14.5 14.5L20 20 M8.1 8.1L12 12",
   eraser: "M3 14l8-8 7 7-8 8z M7 10l7 7 M10 21h11",
   pencil: "M4 20h4L19 9l-4-4L4 16z M13 7l4 4",
+  share: "M12 3v12 M7 8l5-5 5 5 M5 13v7h14v-7",
+  copy: "M9 9h11v11H9z M5 15V4h11",
 };
 
 export type IconName = keyof typeof PATHS;

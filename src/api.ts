@@ -76,6 +76,19 @@ export const api = {
     invoke<Routed>("match_stroke", { parkId, stroke, snapMeters, from: from ?? null }),
   /** The track in a GPX file's text, thinned to about 10 m apart; rejects a file with no track in the park. */
   readGpx: (parkId: string, text: string) => invoke<LngLat[]>("read_gpx", { parkId, text }),
+  /**
+   * Asks where to save a picture of the trip in `file`, offering a name with its style and
+   * format, and saves `bytes` there; the path, or null when the dialog is cancelled.
+   */
+  exportPicture: (file: string, style: string, format: "png" | "svg", bytes: Uint8Array) =>
+    invoke<string | null>("export_picture", bytes, {
+      headers: { "x-trip-file": file, "x-style": style, "x-format": format },
+    }),
+  /** Asks for a folder and copies the trip in `file` and its park into its trips/ and parks/; the folder, or null. */
+  exportTrip: (file: string) => invoke<string | null>("export_trip", { file }),
+  /** Puts `width` × `height` RGBA pixels on the clipboard. */
+  copyPicture: (rgba: Uint8Array, width: number, height: number) =>
+    invoke<void>("copy_picture", rgba, { headers: { "x-width": String(width), "x-height": String(height) } }),
   /** While set, closing the window or quitting asks the page first, through onCloseRequest. */
   setUnsaved: (unsaved: boolean) => invoke<void>("set_unsaved", { unsaved }),
   quitAnyway: () => invoke<void>("quit_anyway"),
