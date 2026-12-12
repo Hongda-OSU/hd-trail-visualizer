@@ -100,8 +100,9 @@ const styles = stylex.create({
     paddingBlock: 4,
     paddingInline: 8,
     borderRadius: 6,
-    backgroundColor: colors.text,
-    color: colors.window,
+    // Dark on the cream map, like the chrome around it.
+    backgroundColor: colors.window,
+    color: colors.text,
     fontSize: 12,
     whiteSpace: "nowrap",
     transform: "translate(12px, -130%)",

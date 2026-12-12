@@ -19,7 +19,7 @@
         "minHeight": 640,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "theme": "Light"
+        "theme": "Dark"
       }
     ],
     "security": {
