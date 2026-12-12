@@ -175,6 +175,9 @@ const styles = stylex.create({
   badTrip: { display: "flex", flexDirection: "column", gap: 4, paddingBlock: 12, paddingInline: 14, minWidth: 0 },
   file: { fontSize: 12, color: colors.muted, overflowWrap: "anywhere" },
   parks: { listStyle: "none", margin: 0, padding: 0, overflow: "hidden", boxShadow: shadows.raised },
+  // The downloaded parks, under a heading of their own while search results sit above them.
+  owned: { display: "flex", flexDirection: "column", gap: 8 },
+  ownedLabel: { paddingInline: 8, fontSize: 12, fontWeight: 600, color: colors.muted },
   park: {
     display: "flex",
     flexWrap: "wrap",
@@ -368,22 +371,27 @@ export function Home({
   const parkList = (
     <>
       <ParkSearchResults search={search} parks={parks} />
-      {parks.listError && <p {...stylex.props(ui.error)}>读不到公园列表：{parks.listError}</p>}
-      {noParks ? (
-        <div {...stylex.props(styles.empty)}>还没有下载公园。用上面的搜索找一个。</div>
-      ) : (
-        <ul aria-label="已下载的公园" {...stylex.props(ui.card, styles.parks)}>
-          {parks.parks.map((p) => (
-            <ParkRow
-              key={p.id}
-              park={p}
-              trips={good.filter((t) => t.parkId === p.id).length}
-              parks={parks}
-              onOpen={onOpenPark}
-            />
-          ))}
-        </ul>
-      )}
+      <div {...stylex.props(styles.owned)}>
+        {(search.results || search.error) && (
+          <span {...stylex.props(styles.ownedLabel)}>已下载 · {parks.parks.length} 个</span>
+        )}
+        {parks.listError && <p {...stylex.props(ui.error)}>读不到公园列表：{parks.listError}</p>}
+        {noParks ? (
+          <div {...stylex.props(styles.empty)}>还没有下载公园。用上面的搜索找一个。</div>
+        ) : (
+          <ul aria-label="已下载的公园" {...stylex.props(ui.card, styles.parks)}>
+            {parks.parks.map((p) => (
+              <ParkRow
+                key={p.id}
+                park={p}
+                trips={good.filter((t) => t.parkId === p.id).length}
+                parks={parks}
+                onOpen={onOpenPark}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
     </>
   );
   const toolbar = (title: string, meta: string, right: ReactNode) => (

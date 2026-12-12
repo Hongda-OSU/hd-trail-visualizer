@@ -1,7 +1,7 @@
-// Searching OpenStreetMap for a park to download. The search box sits in
-// the 公园 page's toolbar and its results above the downloaded parks, so
+// Searching OpenStreetMap for a park to download. The search field sits
+// beside the 公园 heading and its results above the downloaded parks, so
 // the state lives in a hook the page holds.
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type KeyboardEvent } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { api, errorText, type Candidate } from "../api";
 import type { Parks } from "../hooks/useParks";
@@ -10,7 +10,10 @@ import { colors } from "../tokens.stylex";
 import { DownloadStatus } from "./DownloadStatus";
 
 const styles = stylex.create({
-  form: { display: "flex", gap: 8, flexGrow: "0", flexShrink: "1", flexBasis: "400px", minWidth: 0 },
+  // A macOS search field: no button, Return searches. The glass sits
+  // inside on the left; once there is text, a round clear button sits
+  // inside on the right.
+  form: { position: "relative", display: "flex", flexGrow: "0", flexShrink: "1", flexBasis: "280px", minWidth: 0 },
   hidden: {
     position: "absolute",
     width: 1,
@@ -19,11 +22,96 @@ const styles = stylex.create({
     clipPath: "inset(50%)",
     whiteSpace: "nowrap",
   },
-  input: { flexGrow: "1", flexShrink: "1", flexBasis: "auto", minHeight: 32 },
-  results: { display: "flex", flexDirection: "column", gap: 8 },
-  head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 },
-  label: { fontSize: 12, fontWeight: 600, color: colors.muted },
-  list: { listStyle: "none", margin: 0, padding: 0, overflow: "hidden" },
+  field: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: "auto",
+    minWidth: 0,
+    height: 30,
+    paddingLeft: 30,
+    paddingRight: 30,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: { default: colors.border, ":focus": colors.accentText },
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+    outline: "none",
+    boxShadow: {
+      default: null,
+      ":focus": `0 0 0 3px color-mix(in srgb, ${colors.accentText} 25%, transparent)`,
+    },
+  },
+  glass: {
+    position: "absolute",
+    left: 10,
+    top: "50%",
+    transform: "translateY(-50%)",
+    display: "flex",
+    color: colors.muted,
+    pointerEvents: "none",
+  },
+  // Takes the glass's place while a search runs.
+  spinner: {
+    position: "absolute",
+    left: 10,
+    top: "50%",
+    width: 14,
+    height: 14,
+    marginTop: -7,
+    boxSizing: "border-box",
+    borderWidth: 2,
+    borderStyle: "solid",
+    borderColor: colors.surface2,
+    borderTopColor: colors.muted,
+    borderRadius: "50%",
+    animationName: stylex.keyframes({ to: { transform: "rotate(360deg)" } }),
+    animationDuration: "0.8s",
+    animationTimingFunction: "linear",
+    animationIterationCount: "infinite",
+    pointerEvents: "none",
+  },
+  clear: {
+    position: "absolute",
+    right: 7,
+    top: "50%",
+    transform: "translateY(-50%)",
+    display: "flex",
+    padding: 0,
+    borderWidth: 0,
+    borderRadius: "50%",
+    backgroundColor: "transparent",
+    color: { default: colors.muted, ":hover": colors.text },
+    cursor: "pointer",
+  },
+  clearCross: { stroke: colors.surface },
+  // Some room below, so the results stand apart from the downloaded parks.
+  results: { display: "flex", flexDirection: "column", gap: 8, marginBottom: 20 },
+  // Set in a little from the box's edge, about halfway to the names in its rows.
+  label: { paddingInline: 8, fontSize: 12, fontWeight: 600, color: colors.muted },
+  // Parks not downloaded yet: a dashed outline and no fill, unlike the
+  // solid card of the parks that are.
+  list: {
+    listStyle: "none",
+    margin: 0,
+    padding: 0,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: colors.border,
+    borderRadius: 12,
+  },
+  none: {
+    margin: 0,
+    paddingBlock: 18,
+    paddingInline: 16,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: colors.border,
+    borderRadius: 12,
+    textAlign: "center",
+    color: colors.muted,
+    lineHeight: 1.6,
+  },
+  noneWhy: { display: "block", fontSize: 12 },
   row: {
     display: "flex",
     flexWrap: "wrap",
@@ -62,7 +150,7 @@ export function useParkSearch() {
 
   async function search(e: FormEvent) {
     e.preventDefault();
-    if (!query.trim()) return;
+    if (!query.trim() || searching) return;
     setSearching(true);
     setError(null);
     try {
@@ -74,7 +162,9 @@ export function useParkSearch() {
     }
   }
 
+  /** Empties the field and folds the results away. */
   function clear() {
+    setQuery("");
     setResults(null);
     setError(null);
   }
@@ -85,24 +175,53 @@ export function useParkSearch() {
 export type ParkSearchState = ReturnType<typeof useParkSearch>;
 
 export function ParkSearchForm({ search: s }: { search: ParkSearchState }) {
+  const escape = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && (s.query || s.results || s.error)) {
+      e.preventDefault();
+      s.clear();
+    }
+  };
   return (
-    <form onSubmit={s.search} {...stylex.props(styles.form)}>
+    <form role="search" onSubmit={s.search} {...stylex.props(styles.form)}>
       <label htmlFor="park-search" {...stylex.props(styles.hidden)}>
-        搜索新公园（OpenStreetMap）
+        在 OpenStreetMap 上按名字搜索新公园
       </label>
+      {s.searching ? (
+        <span role="status" aria-label="正在搜索" {...stylex.props(styles.spinner)} />
+      ) : (
+        <span {...stylex.props(styles.glass)}>
+          <Icon name="search" size={14} />
+        </span>
+      )}
       <input
         id="park-search"
         value={s.query}
         onChange={(e) => s.setQuery(e.target.value)}
-        placeholder="搜索新公园，比如 Brown County State Park"
+        onKeyDown={escape}
+        placeholder="搜索新公园，比如 Brown County"
         autoComplete="off"
         spellCheck={false}
-        {...stylex.props(ui.textInput, styles.input)}
+        {...stylex.props(styles.field)}
       />
-      <Button type="submit" variant="accent" disabled={s.searching || !s.query.trim()}>
-        <Icon name="search" />
-        {s.searching ? "搜索中…" : "搜索"}
-      </Button>
+      {s.query && (
+        <button
+          type="button"
+          aria-label="清空并收起结果"
+          title="清空并收起结果"
+          onClick={s.clear}
+          {...stylex.props(styles.clear)}
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="8" fill="currentColor" />
+            <path
+              d="M5.5 5.5l5 5M10.5 5.5l-5 5"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              {...stylex.props(styles.clearCross)}
+            />
+          </svg>
+        </button>
+      )}
     </form>
   );
 }
@@ -113,17 +232,16 @@ export function ParkSearchResults({ search: s, parks }: { search: ParkSearchStat
   const downloaded = new Set(parks.parks.map((p) => p.osmId));
   return (
     <section aria-label="搜索结果" {...stylex.props(styles.results)}>
-      <div {...stylex.props(styles.head)}>
-        <span {...stylex.props(styles.label)}>搜索结果</span>
-        <Button variant="ghost" onClick={s.clear}>
-          <Icon name="close" />
-          收起
-        </Button>
-      </div>
+      {s.results && <span {...stylex.props(styles.label)}>在 OpenStreetMap 上找到 {s.results.length} 个</span>}
       {s.error && <p {...stylex.props(ui.error)}>搜索失败：{s.error}</p>}
-      {s.results && s.results.length === 0 && <p {...stylex.props(ui.note)}>没找到。检查一下拼写，或者换个写法。</p>}
+      {s.results && s.results.length === 0 && (
+        <p {...stylex.props(styles.none)}>
+          没找到。检查一下拼写，或者换个写法。
+          <span {...stylex.props(styles.noneWhy)}>这里只找有边界的公园和保护区；只是地图上一个点的地方找不到。</span>
+        </p>
+      )}
       {s.results && s.results.length > 0 && (
-        <ul {...stylex.props(ui.card, styles.list)}>
+        <ul {...stylex.props(styles.list)}>
           {s.results.map((c) => {
             const dl = parks.downloads[c.osmId];
             const have = downloaded.has(c.osmId);
@@ -135,7 +253,7 @@ export function ParkSearchResults({ search: s, parks }: { search: ParkSearchStat
                     {[KIND[c.kind] ?? c.kind, c.place].filter(Boolean).join(" · ")}
                   </span>
                 </div>
-                <Button disabled={!!dl && !dl.error} onClick={() => parks.download(c.osmId, c.name)}>
+                <Button variant="ghost" disabled={!!dl && !dl.error} onClick={() => parks.download(c.osmId, c.name)}>
                   <Icon name="download" />
                   {have ? "重新下载" : "下载"}
                 </Button>
@@ -149,9 +267,6 @@ export function ParkSearchResults({ search: s, parks }: { search: ParkSearchStat
           })}
         </ul>
       )}
-      <p {...stylex.props(ui.note)}>
-        按名字找带边界的公园和保护区；只是一个点的同名地点不列出。下载范围是边界外扩约 500 米。
-      </p>
     </section>
   );
 }
