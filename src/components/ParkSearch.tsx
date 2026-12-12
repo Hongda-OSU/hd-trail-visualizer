@@ -1,3 +1,6 @@
+// Searching OpenStreetMap for a park to download. The search box sits in
+// the 公园 page's toolbar and its results above the downloaded parks, so
+// the state lives in a hook the page holds.
 import { useState, type FormEvent } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { api, errorText, type Candidate } from "../api";
@@ -7,25 +10,26 @@ import { colors } from "../tokens.stylex";
 import { DownloadStatus } from "./DownloadStatus";
 
 const styles = stylex.create({
-  root: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 8,
-    flexGrow: "1",
-    flexShrink: "1",
-    flexBasis: "380px",
-    minWidth: 0,
+  form: { display: "flex", gap: 8, flexGrow: "0", flexShrink: "1", flexBasis: "400px", minWidth: 0 },
+  hidden: {
+    position: "absolute",
+    width: 1,
+    height: 1,
+    overflow: "hidden",
+    clipPath: "inset(50%)",
+    whiteSpace: "nowrap",
   },
+  input: { flexGrow: "1", flexShrink: "1", flexBasis: "auto", minHeight: 32 },
+  results: { display: "flex", flexDirection: "column", gap: 8 },
+  head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 },
   label: { fontSize: 12, fontWeight: 600, color: colors.muted },
-  form: { display: "flex", gap: 8 },
-  input: { flexGrow: "1", flexShrink: "1", flexBasis: "auto" },
   list: { listStyle: "none", margin: 0, padding: 0, overflow: "hidden" },
   row: {
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
     gap: 12,
-    paddingBlock: 12,
+    paddingBlock: 10,
     paddingInline: 14,
     borderBottomWidth: { default: 1, ":last-child": 0 },
     borderBottomStyle: "solid",
@@ -37,7 +41,7 @@ const styles = stylex.create({
     flexBasis: "180px",
     display: "flex",
     flexDirection: "column",
-    gap: 3,
+    gap: 2,
     minWidth: 0,
   },
   name: { fontWeight: 600 },
@@ -50,12 +54,11 @@ const KIND: Record<string, string> = {
   "leisure=park": "公园",
 };
 
-export function ParkSearch({ parks }: { parks: Parks }) {
+export function useParkSearch() {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Candidate[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const downloaded = new Set(parks.parks.map((p) => p.osmId));
 
   async function search(e: FormEvent) {
     e.preventDefault();
@@ -71,31 +74,57 @@ export function ParkSearch({ parks }: { parks: Parks }) {
     }
   }
 
+  function clear() {
+    setResults(null);
+    setError(null);
+  }
+
+  return { query, setQuery, results, searching, error, search, clear };
+}
+
+export type ParkSearchState = ReturnType<typeof useParkSearch>;
+
+export function ParkSearchForm({ search: s }: { search: ParkSearchState }) {
   return (
-    <div {...stylex.props(styles.root)}>
-      <label htmlFor="park-search" {...stylex.props(styles.label)}>
+    <form onSubmit={s.search} {...stylex.props(styles.form)}>
+      <label htmlFor="park-search" {...stylex.props(styles.hidden)}>
         搜索新公园（OpenStreetMap）
       </label>
-      <form onSubmit={search} {...stylex.props(styles.form)}>
-        <input
-          id="park-search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="公园名，比如 Brown County State Park"
-          autoComplete="off"
-          spellCheck={false}
-          {...stylex.props(ui.textInput, styles.input)}
-        />
-        <Button type="submit" variant="accent" disabled={searching || !query.trim()}>
-          <Icon name="search" />
-          {searching ? "搜索中…" : "搜索"}
+      <input
+        id="park-search"
+        value={s.query}
+        onChange={(e) => s.setQuery(e.target.value)}
+        placeholder="搜索新公园，比如 Brown County State Park"
+        autoComplete="off"
+        spellCheck={false}
+        {...stylex.props(ui.textInput, styles.input)}
+      />
+      <Button type="submit" variant="accent" disabled={s.searching || !s.query.trim()}>
+        <Icon name="search" />
+        {s.searching ? "搜索中…" : "搜索"}
+      </Button>
+    </form>
+  );
+}
+
+/** The results of the last search, or nothing before one. */
+export function ParkSearchResults({ search: s, parks }: { search: ParkSearchState; parks: Parks }) {
+  if (!s.results && !s.error) return null;
+  const downloaded = new Set(parks.parks.map((p) => p.osmId));
+  return (
+    <section aria-label="搜索结果" {...stylex.props(styles.results)}>
+      <div {...stylex.props(styles.head)}>
+        <span {...stylex.props(styles.label)}>搜索结果</span>
+        <Button variant="ghost" onClick={s.clear}>
+          <Icon name="close" />
+          收起
         </Button>
-      </form>
-      {error && <p {...stylex.props(ui.error)}>搜索失败：{error}</p>}
-      {results && results.length === 0 && <p {...stylex.props(ui.note)}>没找到。检查一下拼写，或者换个写法。</p>}
-      {results && results.length > 0 && (
+      </div>
+      {s.error && <p {...stylex.props(ui.error)}>搜索失败：{s.error}</p>}
+      {s.results && s.results.length === 0 && <p {...stylex.props(ui.note)}>没找到。检查一下拼写，或者换个写法。</p>}
+      {s.results && s.results.length > 0 && (
         <ul {...stylex.props(ui.card, styles.list)}>
-          {results.map((c) => {
+          {s.results.map((c) => {
             const dl = parks.downloads[c.osmId];
             const have = downloaded.has(c.osmId);
             return (
@@ -123,6 +152,6 @@ export function ParkSearch({ parks }: { parks: Parks }) {
       <p {...stylex.props(ui.note)}>
         按名字找带边界的公园和保护区；只是一个点的同名地点不列出。下载范围是边界外扩约 500 米。
       </p>
-    </div>
+    </section>
   );
 }

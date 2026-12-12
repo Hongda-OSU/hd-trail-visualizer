@@ -4,6 +4,7 @@ const PATHS = {
   plus: "M12 5v14M5 12h14",
   minus: "M5 12h14",
   trips: "M4 18c3-1 4-8 8-8s4 6 8 4",
+  overview: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
   parks: "M12 3l7 12H5z M12 15v6",
   search: "M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14z M16 16l4 4",
   download: "M12 4v11 M7 10l5 5 5-5 M5 20h14",

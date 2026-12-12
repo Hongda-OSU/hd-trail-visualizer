@@ -1,8 +1,8 @@
 // The 新建出行 dialog: pick a park and a date, give a title. Esc or
-// 取消 closes it; 新建 saves the empty trip and hands back its file.
+// 取消 closes it; 新建 saves the empty trip and hands it back with its file.
 import { useRef, useState, type FormEvent } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { api, day, errorText, type ParkSummary } from "../api";
+import { api, day, errorText, type ParkSummary, type TripFile } from "../api";
 import { Button, Dialog, ui } from "../ui";
 import { colors } from "../tokens.stylex";
 
@@ -19,7 +19,7 @@ export function NewTrip({
   onClose,
 }: {
   parks: ParkSummary[];
-  onCreated: (file: string) => void;
+  onCreated: (created: TripFile) => void;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -36,7 +36,7 @@ export function NewTrip({
     setBusy(true);
     setError(null);
     try {
-      onCreated((await api.createTrip(parkId, date, title.trim())).file);
+      onCreated(await api.createTrip(parkId, date, title.trim()));
     } catch (err) {
       setError(errorText(err));
       setBusy(false);
