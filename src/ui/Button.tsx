@@ -44,11 +44,18 @@ const styles = stylex.create({
   },
   ghost: {
     borderColor: "transparent",
-    backgroundColor: {
-      default: "transparent",
-      ":hover": colors.hover,
-    },
+    backgroundColor: "transparent",
     boxShadow: "none",
+  },
+  // A borderless button never fills; under the pointer its words and icon
+  // turn orange, like the trip cards and park names.
+  ghostHover: {
+    color: {
+      default: null,
+      ":hover": colors.accentText,
+    },
+    transitionProperty: "color",
+    transitionDuration: "0.12s",
   },
   disabled: {
     opacity: 0.45,
@@ -75,6 +82,7 @@ export function Button({
         variant === "primary" && styles.primary,
         variant === "accent" && styles.accent,
         variant === "ghost" && styles.ghost,
+        variant === "ghost" && !disabled && styles.ghostHover,
         disabled && styles.disabled,
       )}
     >

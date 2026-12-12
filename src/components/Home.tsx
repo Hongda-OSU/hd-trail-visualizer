@@ -107,7 +107,10 @@ const styles = stylex.create({
     alignItems: "baseline",
     gap: 10,
   },
-  h1: { margin: 0, fontSize: 17, fontWeight: 700, whiteSpace: "nowrap" },
+  // The toolbar's title and its counts, one line, close in size.
+  h1: { margin: 0, fontSize: 15, fontWeight: 700, whiteSpace: "nowrap" },
+  barHeading: { gap: 8 },
+  barMeta: { fontSize: 13 },
   meta: { fontSize: 12, color: colors.muted, whiteSpace: "nowrap" },
   body: {
     flexGrow: 1,
@@ -337,7 +340,7 @@ export function Home({
 
   const newTrip = (
     <Button
-      variant="primary"
+      variant="ghost"
       disabled={noParks}
       title={noParks ? "先在「公园」里下载一个公园" : undefined}
       onClick={() => setCreating(true)}
@@ -385,9 +388,9 @@ export function Home({
   );
   const toolbar = (title: string, meta: string, right: ReactNode) => (
     <header data-tauri-drag-region {...stylex.props(styles.bar)}>
-      <div {...stylex.props(styles.heading)}>
+      <div {...stylex.props(styles.heading, styles.barHeading)}>
         <h1 {...stylex.props(styles.h1)}>{title}</h1>
-        {meta && <span {...stylex.props(styles.meta)}>{meta}</span>}
+        {meta && <span {...stylex.props(styles.meta, styles.barMeta)}>{meta}</span>}
       </div>
       {right}
     </header>
