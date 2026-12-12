@@ -43,15 +43,27 @@ const styles = stylex.create({
   // The window's title bar is hidden; this strip clears the traffic
   // lights and lets the window be dragged.
   titleBar: { height: layout.toolbarHeight, flexShrink: 0 },
-  appName: { paddingInline: 10, paddingBottom: 12, fontWeight: 700, fontSize: 15 },
+  appName: { paddingInline: 10, paddingBottom: 20, fontWeight: 700, fontSize: 15 },
+  // 最近打开: a heading that folds its trips away, like Finder's sidebar.
   navHead: {
-    paddingTop: 14,
-    paddingBottom: 4,
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 28,
+    marginBottom: 4,
+    paddingBlock: 2,
     paddingInline: 10,
+    borderWidth: 0,
+    borderRadius: 6,
+    textAlign: "left",
     fontSize: 11,
     fontWeight: 600,
-    color: colors.muted,
+    color: { default: colors.muted, ":hover": colors.text },
+    backgroundColor: "transparent",
+    cursor: "pointer",
   },
+  chevron: { display: "flex", transitionProperty: "transform", transitionDuration: "0.15s" },
+  folded: { transform: "rotate(-90deg)" },
   navItem: {
     display: "flex",
     alignItems: "center",
@@ -67,7 +79,10 @@ const styles = stylex.create({
   },
   navOn: { fontWeight: 600, backgroundColor: { default: colors.surface2, ":hover": colors.surface2 } },
   navCount: { marginLeft: "auto", fontSize: 12, fontWeight: 400, color: colors.muted },
-  recent: { flexDirection: "column", alignItems: "stretch", gap: 0, paddingBlock: 6 },
+  // A recent trip: an icon, then its title over its date and park.
+  recent: { gap: 14, paddingBlock: 6 },
+  recentIcon: { flexShrink: 0, display: "flex", color: colors.muted },
+  recentText: { display: "flex", flexDirection: "column", gap: 3, minWidth: 0 },
   oneLine: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   recentDate: { fontSize: 11, color: colors.muted },
   pane: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, display: "flex", flexDirection: "column" },
@@ -189,6 +204,14 @@ const styles = stylex.create({
   status: { flexBasis: "100%", paddingRight: 8, paddingBottom: 4 },
 });
 
+/** Where the home page remembers that 最近打开 is folded. */
+const RECENT_FOLDED = "recentFolded";
+
+/** A park's name without a trailing "State Park" or "National Park", to fit the sidebar. */
+function shortPark(name: string): string {
+  return name.replace(/ (State|National) Park$/, "");
+}
+
 function NavItem({
   icon,
   label,
@@ -300,6 +323,11 @@ export function Home({
   const good = trips.filter((t): t is Trip => !("error" in t));
   const latest = good[0]?.id;
   const recentTrips = recent.ids.flatMap((id) => good.filter((t) => t.id === id));
+  const [recentOpen, setRecentOpen] = useState(() => localStorage.getItem(RECENT_FOLDED) !== "true");
+  const toggleRecent = () => {
+    localStorage.setItem(RECENT_FOLDED, String(recentOpen));
+    setRecentOpen(!recentOpen);
+  };
   const noParks = parks.parks.length === 0;
 
   const open = (t: Trip) => {
@@ -387,19 +415,32 @@ export function Home({
         />
         {recentTrips.length > 0 && (
           <>
-            <div {...stylex.props(styles.navHead)}>最近打开</div>
-            {recentTrips.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                title={t.title}
-                onClick={() => open(t)}
-                {...stylex.props(styles.navItem, styles.recent)}
-              >
-                <span {...stylex.props(styles.oneLine)}>{t.title || "（没有标题）"}</span>
-                <span {...stylex.props(styles.recentDate)}>{t.date}</span>
-              </button>
-            ))}
+            <button type="button" aria-expanded={recentOpen} onClick={toggleRecent} {...stylex.props(styles.navHead)}>
+              <span {...stylex.props(styles.chevron, !recentOpen && styles.folded)}>
+                <Icon name="chevron" size={12} />
+              </span>
+              最近打开
+            </button>
+            {recentOpen &&
+              recentTrips.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  title={t.title}
+                  onClick={() => open(t)}
+                  {...stylex.props(styles.navItem, styles.recent)}
+                >
+                  <span {...stylex.props(styles.recentIcon)}>
+                    <Icon name="trips" />
+                  </span>
+                  <span {...stylex.props(styles.recentText)}>
+                    <span {...stylex.props(styles.oneLine)}>{t.title || "（没有标题）"}</span>
+                    <span {...stylex.props(styles.recentDate, styles.oneLine)}>
+                      {t.date} · {shortPark(t.parkName)}
+                    </span>
+                  </span>
+                </button>
+              ))}
           </>
         )}
       </nav>

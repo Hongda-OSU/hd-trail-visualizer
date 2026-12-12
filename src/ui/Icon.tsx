@@ -1,6 +1,7 @@
 // Stroke icons, 16 px by default, drawn in the current text colour.
 const PATHS = {
   back: "M15 6l-6 6 6 6",
+  chevron: "M6 9l6 6 6-6",
   plus: "M12 5v14M5 12h14",
   minus: "M5 12h14",
   trips: "M4 18c3-1 4-8 8-8s4 6 8 4",
