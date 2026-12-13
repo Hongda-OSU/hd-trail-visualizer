@@ -1,12 +1,23 @@
-import { useEffect, useState } from "react";
+// A downloaded park: its map, opening on the waymarked routes, with the
+// park's figures, routes and trips in a panel beside it.
+import { useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { api, day, errorText, type ParkSummary } from "../api";
+import { api, day, errorText, type ParkSummary, type TripEntry } from "../api";
 import type { Parks } from "../hooks/useParks";
+import { useRecent } from "../hooks/useRecent";
+import { useTrips } from "../hooks/useTrips";
+import { parkRoutes, routesBBox } from "../map/routes";
 import type { Park } from "../map/types";
 import { Button, Icon, ui } from "../ui";
 import { colors, layout } from "../tokens.stylex";
 import { DownloadStatus } from "./DownloadStatus";
 import { MapCanvas } from "./MapCanvas";
+import { ParkInfo } from "./ParkInfo";
+
+type Trip = Exclude<TripEntry, { error: string }>;
+
+/** Room round the routes when the map opens on them. */
+const ROUTE_MARGIN_M = 300;
 
 /** The layout a map page shares: a toolbar, the map, an attribution footer. */
 export const mapPage = stylex.create({
@@ -59,11 +70,48 @@ export const mapPage = stylex.create({
 
 const styles = stylex.create({
   status: { flexGrow: "0", flexShrink: "1", flexBasis: "380px", minWidth: 0 },
+  // The name and the data's date on one line, as on the home page's toolbar.
+  title: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: 8,
+    minWidth: 0,
+    flexGrow: "1",
+    flexShrink: "1",
+    flexBasis: "auto",
+  },
+  name: {
+    margin: 0,
+    fontSize: 15,
+    fontWeight: 700,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  date: { fontSize: 13, color: colors.muted, whiteSpace: "nowrap" },
+  body: { flexGrow: "1", flexShrink: "1", flexBasis: 0, minHeight: 0, display: "flex" },
 });
 
-export function ParkMap({ summary, parks, onBack }: { summary: ParkSummary; parks: Parks; onBack: () => void }) {
+export function ParkMap({
+  summary,
+  parks,
+  back,
+  onBack,
+  onOpenTrip,
+}: {
+  summary: ParkSummary;
+  parks: Parks;
+  /** The page going back leads to, for the back button. */
+  back: string;
+  onBack: () => void;
+  onOpenTrip: (file: string) => void;
+}) {
   const [park, setPark] = useState<Park | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The ways of the route under the pointer in the panel.
+  const [lit, setLit] = useState<string[] | null>(null);
+  const { trips } = useTrips();
+  const recent = useRecent();
   const revision = parks.revisions[summary.id] ?? 0;
   const dl = parks.downloads[summary.osmId];
 
@@ -79,32 +127,54 @@ export function ParkMap({ summary, parks, onBack }: { summary: ParkSummary; park
     };
   }, [summary.id, revision]);
 
+  const routes = useMemo(() => (park ? parkRoutes(park) : []), [park]);
+  // The map opens on the waymarked routes, ⌘0 shows the whole park.
+  const focus = useMemo(() => (park && routesBBox(park, routes, ROUTE_MARGIN_M)) ?? undefined, [park, routes]);
+  const here = trips
+    .filter((t): t is Trip => !("error" in t) && t.parkId === summary.id)
+    .sort((a, b) => b.date.localeCompare(a.date));
   const current = park ?? summary;
   return (
     <div {...stylex.props(mapPage.root)}>
       <header data-tauri-drag-region {...stylex.props(mapPage.bar)}>
         <Button variant="ghost" onClick={onBack}>
           <Icon name="back" />
-          出行
+          {back}
         </Button>
-        <div data-tauri-drag-region {...stylex.props(mapPage.title)}>
-          <span {...stylex.props(mapPage.name)}>{current.name}</span>
-          <span {...stylex.props(mapPage.meta)}>
-            {current.osmId} · OSM 数据 {day(current.osmBase)}
-          </span>
+        <div data-tauri-drag-region {...stylex.props(styles.title)}>
+          <h1 title={current.osmId} {...stylex.props(styles.name)}>
+            {current.name}
+          </h1>
+          <span {...stylex.props(styles.date)}>OSM 数据 {day(current.osmBase)}</span>
         </div>
         {dl && (
           <div {...stylex.props(styles.status)}>
             <DownloadStatus download={dl} oneLine />
           </div>
         )}
-        <Button disabled={!!dl && !dl.error} onClick={() => parks.download(summary.osmId, summary.name)}>
+        <Button
+          variant="ghost"
+          disabled={!!dl && !dl.error}
+          onClick={() => parks.download(summary.osmId, summary.name)}
+        >
           <Icon name="refresh" />
           重新下载
         </Button>
       </header>
       {park ? (
-        <MapCanvas park={park} />
+        <div {...stylex.props(styles.body)}>
+          <MapCanvas park={park} focus={focus} credit highlight={lit ?? undefined} />
+          <ParkInfo
+            summary={summary}
+            routes={routes}
+            trips={here}
+            onHighlight={setLit}
+            onOpenTrip={(t) => {
+              recent.add(t.id);
+              onOpenTrip(t.file);
+            }}
+          />
+        </div>
       ) : (
         <div {...stylex.props(mapPage.center)}>
           {error ? (
@@ -114,12 +184,6 @@ export function ParkMap({ summary, parks, onBack }: { summary: ParkSummary; park
           )}
         </div>
       )}
-      <footer {...stylex.props(mapPage.footer)}>
-        <span>
-          {current.name} · {current.osmId} · OSM 数据 {day(current.osmBase)}
-        </span>
-        <span>© OpenStreetMap contributors</span>
-      </footer>
     </div>
   );
 }

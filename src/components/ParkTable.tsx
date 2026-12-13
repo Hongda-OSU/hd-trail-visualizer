@@ -2,7 +2,7 @@
 // column, with how often each was visited and what its map holds.
 import { useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { day, km, type ParkSummary } from "../api";
+import { day, trailKm, type ParkSummary } from "../api";
 import type { Parks } from "../hooks/useParks";
 import { Button, Icon, nextSort, SortHeader, table, type Sort } from "../ui";
 import { DownloadStatus } from "./DownloadStatus";
@@ -22,11 +22,6 @@ const styles = stylex.create({
   action: { width: 1, paddingRight: 6 },
   status: { height: "auto", paddingBottom: 8, whiteSpace: "normal" },
 });
-
-/** Whole kilometres, or one decimal under 10 km. */
-function trailKm(m: number): string {
-  return m < 10_000 ? km(m) : `${Math.round(m / 1000)} km`;
-}
 
 export function ParkTable({
   parks,

@@ -59,7 +59,7 @@ To draw a trip:
 
 1. Search for a park on the home page and download it (about half a minute).
 2. Click the new trip button and pick the park, the date and a title.
-3. Add steps with the walk, drive and GPX buttons under the step list. Drag on the map to trace a walk, or click points along it; for a drive, click where it ends. Hold Space and drag to pan while tracing; ⌘Z undoes.
+3. Add steps with the walk, drive and GPX buttons under the step list. Drag on the map to trace a walk, or click points along it; for a drive, click where it ends. Hold Space and drag to pan while tracing; ⌘Z undoes. Pinch or press ⌘+ and ⌘− to zoom, and ⌘0 to see the whole park again.
 4. To split a walk, select it, click the scissors, then click its line; Esc cancels.
 5. To rub out part of a walk, such as a side path it went into by mistake, select it, click the eraser, then drag over that part or click the end of the side path. The two ends join up along the trails; on a walk of clicked points, the points rubbed out go. Esc stops erasing.
 6. To fix a stretch of a traced or imported walk that took the wrong trail, select it, click the pencil, zoom in, and drag from a point on its line along the trail you walked to another point on its line. The stroke replaces the line between the two points; ending where it began adds a loop. Esc stops redrawing.

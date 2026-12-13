@@ -12,9 +12,8 @@ import { TrailIndex } from "../map/hit";
 import { expandBBox, makeProjection } from "../map/projection";
 import { crayon } from "../map/styles";
 import type { TripDrawing } from "../map/trip";
-import type { LngLat, Park } from "../map/types";
-import { Icon } from "../ui";
-import { colors, shadows } from "../tokens.stylex";
+import type { BBox, LngLat, Park } from "../map/types";
+import { colors } from "../tokens.stylex";
 
 const DOWNLOAD_MARGIN_M = 500;
 const HOVER_PX = 8;
@@ -77,6 +76,9 @@ export interface Mark {
 /** A point that can be dragged; drawn as a ring, the same size on screen at any zoom. */
 export type Handle = Mark;
 
+/** A box in zoom 1's pixels: left, top, right, bottom. */
+type Box = [number, number, number, number];
+
 /** Whether a pointer event began on a handle. */
 const onHandle = (e: Event) => e.target instanceof Element && !!e.target.closest("[data-handle]");
 
@@ -89,6 +91,19 @@ const styles = stylex.create({
     minHeight: 0,
     overflow: "hidden",
     backgroundColor: colors.paper,
+  },
+  // For a page with no footer to carry the attribution.
+  credit: {
+    position: "absolute",
+    right: 8,
+    bottom: 6,
+    paddingBlock: 1,
+    paddingInline: 6,
+    borderRadius: 4,
+    backgroundColor: "rgba(251, 247, 238, 0.9)",
+    color: colors.window,
+    fontSize: 11,
+    pointerEvents: "none",
   },
   svg: { display: "block", width: "100%", height: "100%", cursor: "grab" },
   picking: { cursor: "crosshair" },
@@ -106,30 +121,6 @@ const styles = stylex.create({
     fontSize: 12,
     whiteSpace: "nowrap",
     transform: "translate(12px, -130%)",
-  },
-  zoom: {
-    position: "absolute",
-    right: 16,
-    top: 16,
-    display: "flex",
-    flexDirection: "column",
-    borderRadius: 10,
-    backgroundColor: colors.surface,
-    boxShadow: shadows.lifted,
-    overflow: "hidden",
-  },
-  zoomButton: {
-    width: 40,
-    height: 40,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 0,
-    borderBottomWidth: { default: 1, ":last-child": 0 },
-    borderStyle: "solid",
-    borderColor: colors.surface2,
-    backgroundColor: { default: colors.surface, ":hover": colors.surface2 },
-    cursor: "pointer",
   },
 });
 
@@ -149,6 +140,9 @@ export function MapCanvas({
   handles = [],
   onDragHandle,
   onErase,
+  focus,
+  credit = false,
+  highlight,
 }: {
   park: Park;
   trip?: TripDrawing;
@@ -170,6 +164,12 @@ export function MapCanvas({
    * metres; what it rubs out shows faded until the returned promise settles.
    */
   onErase?: (track: LngLat[], radiusM: number, snapM: number) => void | Promise<void>;
+  /** Where the map opens, such as a park's waymarked routes; else the whole park. */
+  focus?: BBox;
+  /** Write the OpenStreetMap attribution in the map's corner. */
+  credit?: boolean;
+  /** Ways to light up as the pointer does a trail, such as a route picked from a list. */
+  highlight?: string[];
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const viewRef = useRef<SVGGElement>(null);
@@ -198,12 +198,31 @@ export function MapCanvas({
     const f = hover && park.features.find((f) => f.id === hover.id);
     return f?.geometry.type === "LineString" ? f.geometry.coordinates.map(proj.project) : null;
   }, [hover, park, proj]);
+  const lit = useMemo(() => {
+    const ids = new Set(highlight);
+    return park.features.flatMap((f) =>
+      ids.has(f.id) && f.geometry.type === "LineString" ? [f.geometry.coordinates.map(proj.project)] : [],
+    );
+  }, [highlight, park, proj]);
 
-  const fit = () => {
-    const svg = svgRef.current!;
-    const { width, height } = svg.getBoundingClientRect();
+  // Where the map opens, in zoom 1's pixels.
+  const focusBox = useMemo((): Box | undefined => {
+    if (!focus) return undefined;
+    const [x0, y0] = proj.project([focus[0], focus[3]]);
+    const [x1, y1] = proj.project([focus[2], focus[1]]);
+    return [x0, y0, x1, y1];
+  }, [focus, proj]);
+
+  /**
+   * The transform that shows `box`, in zoom 1's pixels, as big as fits
+   * and centred, and the zoom that shows the whole park, the default box.
+   */
+  const fit = (box: Box = [0, 0, proj.width, proj.height]) => {
+    const { width, height } = svgRef.current!.getBoundingClientRect();
     const fitK = Math.min(width / proj.width, height / proj.height);
-    const t = zoomIdentity.translate((width - proj.width * fitK) / 2, (height - proj.height * fitK) / 2).scale(fitK);
+    const [x0, y0, x1, y1] = box;
+    const k = Math.min(MAX_ZOOM, width / (x1 - x0), height / (y1 - y0));
+    const t = zoomIdentity.translate(width / 2 - ((x0 + x1) / 2) * k, height / 2 - ((y0 + y1) / 2) * k).scale(k);
     return { fitK, t };
   };
 
@@ -228,7 +247,7 @@ export function MapCanvas({
     const svg = select(svgEl);
     drawn.current = { trip: tripRef.current, byZoom: new Map() };
     let redraw = 0;
-    const { fitK, t } = fit();
+    const { fitK, t } = fit(focusBox);
     const behavior = zoom<SVGSVGElement, unknown>()
       .scaleExtent([fitK * 0.8, MAX_ZOOM])
       .clickDistance(CLICK_PX)
@@ -252,7 +271,7 @@ export function MapCanvas({
     svg.call(behavior).on("dblclick.zoom", null);
     behavior.transform(svg, t);
     clearTimeout(redraw);
-    drawAt(fitK);
+    drawAt(t.k);
     const pan = (e: WheelEvent) => {
       if (e.ctrlKey) return;
       e.preventDefault();
@@ -267,7 +286,7 @@ export function MapCanvas({
     };
     // `fit` reads only refs and `proj`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [park, frame, proj, drawAt]);
+  }, [park, frame, proj, focusBox, drawAt]);
 
   // An edited trip redraws where the map is now, without refitting it;
   // a stroke just drawn shows until then.
@@ -282,6 +301,25 @@ export function MapCanvas({
   useLayoutEffect(() => {
     tracing.current = !!onStroke || !!onErase;
   }, [onStroke, onErase]);
+
+  // As the window resizes, the map keeps its zoom and the ground at its
+  // centre, and can still zoom out to a little less than the whole park.
+  useEffect(() => {
+    const svgEl = svgRef.current!;
+    let { width, height } = svgEl.getBoundingClientRect();
+    const observer = new ResizeObserver(() => {
+      const now = svgEl.getBoundingClientRect();
+      const behavior = zoomRef.current;
+      if (!behavior || !now.width || !now.height || (now.width === width && now.height === height)) return;
+      const t = zoomTransform(svgEl);
+      const moved = zoomIdentity.translate(t.x + (now.width - width) / 2, t.y + (now.height - height) / 2).scale(t.k);
+      [width, height] = [now.width, now.height];
+      behavior.scaleExtent([Math.min(width / proj.width, height / proj.height) * 0.8, MAX_ZOOM]);
+      select(svgEl).call(behavior.transform, moved);
+    });
+    observer.observe(svgEl);
+    return () => observer.disconnect();
+  }, [proj]);
 
   // Space held with the pointer over the map pans it; elsewhere, and in
   // a text box, Space does what it always does.
@@ -319,6 +357,23 @@ export function MapCanvas({
   const reset = () => {
     if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.transform, fit().t);
   };
+
+  // ⌘+ and ⌘− zoom in and out and ⌘0 shows the whole park, as in
+  // Preview and Maps; the map keeps no buttons for them.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "=" || e.key === "+") zoomBy(1.5);
+      else if (e.key === "-") zoomBy(1 / 1.5);
+      else if (e.key === "0") reset();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+    // `zoomBy` and `reset` read only refs and `proj`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proj]);
 
   /** Where a pointer event is, in zoom 1's pixels. */
   const mapPoint = (e: { clientX: number; clientY: number }): [number, number] => {
@@ -451,9 +506,10 @@ export function MapCanvas({
       >
         <g ref={viewRef}>
           {drawing && <g transform={`scale(${1 / drawing.zoom})`} dangerouslySetInnerHTML={{ __html: drawing.svg }} />}
-          {hovered && (
+          {[...lit, ...(hovered ? [hovered] : [])].map((line, i) => (
             <polyline
-              points={hovered.map((p) => p.join(",")).join(" ")}
+              key={i}
+              points={line.map((p) => p.join(",")).join(" ")}
               fill="none"
               stroke={crayon.walk.stroke}
               strokeOpacity={0.55}
@@ -462,7 +518,7 @@ export function MapCanvas({
               strokeLinejoin="round"
               vectorEffect="non-scaling-stroke"
             />
-          )}
+          ))}
           {stroke && (
             <polyline
               points={stroke.map((p) => p.join(",")).join(" ")}
@@ -526,22 +582,12 @@ export function MapCanvas({
           })}
         </g>
       </svg>
+      {credit && <span {...stylex.props(styles.credit)}>© OpenStreetMap contributors</span>}
       {hover?.name && (
         <div {...stylex.props(styles.tip)} style={{ left: hover.x, top: hover.y }}>
           {hover.name}
         </div>
       )}
-      <div {...stylex.props(styles.zoom)}>
-        <button aria-label="放大" onClick={() => zoomBy(1.5)} {...stylex.props(styles.zoomButton)}>
-          <Icon name="plus" />
-        </button>
-        <button aria-label="缩小" onClick={() => zoomBy(1 / 1.5)} {...stylex.props(styles.zoomButton)}>
-          <Icon name="minus" />
-        </button>
-        <button aria-label="显示整个公园" onClick={reset} {...stylex.props(styles.zoomButton)}>
-          <Icon name="fit" />
-        </button>
-      </div>
     </div>
   );
 }

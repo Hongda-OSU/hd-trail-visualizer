@@ -30,7 +30,18 @@ const styles = stylex.create({
 /** How long pins must stay as they are before the map draws them again, so typing a name redraws once. */
 const PIN_REDRAW_MS = 300;
 
-export function TripView({ file, parks, onBack }: { file: string; parks: Parks; onBack: () => void }) {
+export function TripView({
+  file,
+  parks,
+  back: backTo,
+  onBack,
+}: {
+  file: string;
+  parks: Parks;
+  /** The page going back leads to, for the back button. */
+  back: string;
+  onBack: () => void;
+}) {
   const editor = useTripEditor(file);
   const { trip, steps, undo, flush } = editor;
   const [park, setPark] = useState<Park | null>(null);
@@ -221,7 +232,7 @@ export function TripView({ file, parks, onBack }: { file: string; parks: Parks; 
       <header data-tauri-drag-region {...stylex.props(mapPage.bar)}>
         <Button variant="ghost" onClick={back}>
           <Icon name="back" />
-          出行
+          {backTo}
         </Button>
         <div data-tauri-drag-region {...stylex.props(mapPage.title)}>
           <span {...stylex.props(mapPage.name)}>{trip ? trip.title || "（没有标题）" : file}</span>

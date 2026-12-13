@@ -7,6 +7,9 @@ import { useParks } from "./hooks/useParks";
 
 type View = { page: "home" } | { page: "park"; park: ParkSummary } | { page: "trip"; file: string };
 
+/** What the back button says: the home page's pane it goes back to. */
+const BACK: Record<Section, string> = { all: "概览", trips: "出行", parks: "公园" };
+
 export default function App() {
   const parks = useParks();
   const [view, setView] = useState<View>({ page: "home" });
@@ -15,10 +18,18 @@ export default function App() {
 
   if (view.page === "park") {
     const summary = parks.parks.find((p) => p.id === view.park.id) ?? view.park;
-    return <ParkMap summary={summary} parks={parks} onBack={home} />;
+    return (
+      <ParkMap
+        summary={summary}
+        parks={parks}
+        back={BACK[section]}
+        onBack={home}
+        onOpenTrip={(file) => setView({ page: "trip", file })}
+      />
+    );
   }
   if (view.page === "trip") {
-    return <TripView file={view.file} parks={parks} onBack={home} />;
+    return <TripView file={view.file} parks={parks} back={BACK[section]} onBack={home} />;
   }
   return (
     <Home

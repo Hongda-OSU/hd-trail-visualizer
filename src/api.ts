@@ -120,6 +120,11 @@ export function km(meters: number): string {
   return `${(meters / 1000).toFixed(1)} km`;
 }
 
+/** A park's length of trail: whole kilometres, or one decimal under 10 km. */
+export function trailKm(meters: number): string {
+  return meters < 10_000 ? km(meters) : `${Math.round(meters / 1000)} km`;
+}
+
 /** A park's name without a trailing "State Park" or "National Park", for narrow places. */
 export function shortPark(name: string): string {
   return name.replace(/ (State|National) Park$/, "");
