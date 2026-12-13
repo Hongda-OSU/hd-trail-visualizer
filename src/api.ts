@@ -21,6 +21,12 @@ export interface ParkSummary {
   bbox: BBox;
   osmBase: string;
   fetchedAt: string;
+  /** Trails with a name, each name counted once. */
+  namedTrails: number;
+  /** Every trail in the file end to end. */
+  trailMeters: number;
+  /** Lakes and ponds with a name, each name counted once. */
+  lakes: number;
 }
 
 /** One line of the trip list: a trip, or a file that is not a valid trip. */
@@ -35,6 +41,7 @@ export type TripEntry =
       /** How many steps it has. */
       steps: number;
       walkMeters: number;
+      driveMeters: number;
       /** The park file is gone; opening the trip offers to download it again. */
       parkMissing: boolean;
     }
@@ -111,6 +118,11 @@ export function errorText(e: unknown): string {
 /** Metres as kilometres with one decimal: `11300` → `11.3 km`. */
 export function km(meters: number): string {
   return `${(meters / 1000).toFixed(1)} km`;
+}
+
+/** A park's name without a trailing "State Park" or "National Park", for narrow places. */
+export function shortPark(name: string): string {
+  return name.replace(/ (State|National) Park$/, "");
 }
 
 /** A UTC timestamp as the local calendar day: `2026-12-05T05:13:09Z` → `2026-12-04` in Chicago. */

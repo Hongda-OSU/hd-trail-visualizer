@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::routing::haversine;
 use crate::store;
 
 /// The main Overpass instance first, then public instances that hold
@@ -89,7 +90,8 @@ pub struct Park {
     pub routes: Vec<Route>,
 }
 
-/// A park file without its map data, for the park list.
+/// A park file without its map data, for the park list, with the
+/// figures the 公园 page's table shows.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ParkSummary {
@@ -99,6 +101,12 @@ pub struct ParkSummary {
     pub bbox: [f64; 4],
     pub osm_base: String,
     pub fetched_at: String,
+    /// Trails with a name, each name counted once.
+    pub named_trails: usize,
+    /// Every trail in the file end to end, in whole metres.
+    pub trail_meters: f64,
+    /// Lakes and ponds with a name, each name counted once.
+    pub lakes: usize,
 }
 
 /// `way/280173685` → `way-280173685`.
@@ -141,7 +149,8 @@ pub fn list() -> Result<Vec<ParkSummary>, String> {
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .filter_map(|p| serde_json::from_slice(&fs::read(p).ok()?).ok())
+        .filter_map(|p| serde_json::from_slice::<Park>(&fs::read(p).ok()?).ok())
+        .map(|p| summary(&p))
         .collect();
     parks.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(parks)
@@ -439,6 +448,23 @@ pub async fn download(osm_id: &str, progress: impl Fn(Progress)) -> Result<ParkS
 }
 
 fn summary(p: &Park) -> ParkSummary {
+    let trails: Vec<&Value> = p.features.iter().filter(|f| is_trail(f)).collect();
+    let trail_meters: f64 = trails
+        .iter()
+        .filter_map(|f| f["geometry"]["coordinates"].as_array())
+        .map(|cs| {
+            let pts: Vec<Coord> = cs
+                .iter()
+                .filter_map(|c| Some([c[0].as_f64()?, c[1].as_f64()?]))
+                .collect();
+            pts.windows(2).map(|w| haversine(w[0], w[1])).sum::<f64>()
+        })
+        .sum();
+    let names = |fs: &mut dyn Iterator<Item = &Value>| -> usize {
+        fs.filter_map(|f| f["properties"]["name"].as_str())
+            .collect::<HashSet<_>>()
+            .len()
+    };
     ParkSummary {
         id: p.id.clone(),
         name: p.name.clone(),
@@ -446,6 +472,14 @@ fn summary(p: &Park) -> ParkSummary {
         bbox: p.bbox,
         osm_base: p.osm_base.clone(),
         fetched_at: p.fetched_at.clone(),
+        named_trails: names(&mut trails.iter().copied()),
+        trail_meters: trail_meters.round(),
+        lakes: names(
+            &mut p
+                .features
+                .iter()
+                .filter(|f| f["properties"]["natural"] == "water"),
+        ),
     }
 }
 
@@ -788,6 +822,19 @@ mod tests {
             json!([102, 103])
         );
         assert!(find(&p, "way/12").is_empty(), "motorways are not kept");
+    }
+
+    #[test]
+    fn summary_counts_named_trails_their_length_and_lakes() {
+        let s = summary(&park());
+        let trail = haversine([-86.25, 39.17], [-86.24, 39.16])
+            + haversine([-86.24, 39.16], [-86.23, 39.16]);
+        assert_eq!(
+            s.named_trails, 1,
+            "only the path is a trail; the service road is not"
+        );
+        assert_eq!(s.trail_meters, trail.round());
+        assert_eq!(s.lakes, 2, "Pond and Ogle Lake; the stream is not a lake");
     }
 
     #[test]

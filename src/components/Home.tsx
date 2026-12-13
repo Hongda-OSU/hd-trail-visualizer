@@ -3,7 +3,7 @@
 // and scrolls on its own; the window does not.
 import { useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { day, km, type ParkSummary, type TripEntry } from "../api";
+import { day, km, shortPark, type ParkSummary, type TripEntry } from "../api";
 import type { Parks } from "../hooks/useParks";
 import { useRecent } from "../hooks/useRecent";
 import { useTrips } from "../hooks/useTrips";
@@ -12,6 +12,8 @@ import { colors, layout, shadows } from "../tokens.stylex";
 import { DownloadStatus } from "./DownloadStatus";
 import { NewTrip } from "./NewTrip";
 import { ParkSearchForm, ParkSearchResults, useParkSearch } from "./ParkSearch";
+import { ParkTable } from "./ParkTable";
+import { TripTable } from "./TripTable";
 
 export type Section = "all" | "trips" | "parks";
 type Trip = Exclude<TripEntry, { error: string }>;
@@ -213,11 +215,6 @@ const styles = stylex.create({
 /** Where the home page remembers that 最近打开 is folded. */
 const RECENT_FOLDED = "recentFolded";
 
-/** A park's name without a trailing "State Park" or "National Park", to fit the sidebar. */
-function shortPark(name: string): string {
-  return name.replace(/ (State|National) Park$/, "");
-}
-
 function NavItem({
   icon,
   label,
@@ -352,13 +349,17 @@ export function Home({
       新建出行
     </Button>
   );
-  const tripList = (
+  // 概览 shows trips as cards and parks as a plain list; 出行 and 公园 show the
+  // same things as sortable tables with more columns.
+  const tripList = (table: boolean) => (
     <>
       {listError && <p {...stylex.props(ui.error)}>读不到出行列表：{listError}</p>}
       {trips.length === 0 ? (
         <div {...stylex.props(styles.empty)}>
           {noParks ? "还没有出行。先在「公园」里下载一个公园。" : "还没有出行。点「新建出行」开始。"}
         </div>
+      ) : table ? (
+        <TripTable trips={trips} onOpen={open} />
       ) : (
         <div {...stylex.props(styles.trips)}>
           {trips.map((t) => (
@@ -368,7 +369,9 @@ export function Home({
       )}
     </>
   );
-  const parkList = (
+  const visits = new Map<string, number>();
+  for (const t of good) visits.set(t.parkId, (visits.get(t.parkId) ?? 0) + 1);
+  const parkList = (table: boolean) => (
     <>
       <ParkSearchResults search={search} parks={parks} />
       <div {...stylex.props(styles.owned)}>
@@ -378,22 +381,19 @@ export function Home({
         {parks.listError && <p {...stylex.props(ui.error)}>读不到公园列表：{parks.listError}</p>}
         {noParks ? (
           <div {...stylex.props(styles.empty)}>还没有下载公园。用上面的搜索找一个。</div>
+        ) : table ? (
+          <ParkTable parks={parks} visits={visits} onOpen={onOpenPark} />
         ) : (
           <ul aria-label="已下载的公园" {...stylex.props(ui.card, styles.parks)}>
             {parks.parks.map((p) => (
-              <ParkRow
-                key={p.id}
-                park={p}
-                trips={good.filter((t) => t.parkId === p.id).length}
-                parks={parks}
-                onOpen={onOpenPark}
-              />
+              <ParkRow key={p.id} park={p} trips={visits.get(p.id) ?? 0} parks={parks} onOpen={onOpenPark} />
             ))}
           </ul>
         )}
       </div>
     </>
   );
+  const walked = good.reduce((sum, t) => sum + t.walkMeters, 0);
   const toolbar = (title: string, meta: string, right: ReactNode) => (
     <header data-tauri-drag-region {...stylex.props(styles.bar)}>
       <div {...stylex.props(styles.heading, styles.barHeading)}>
@@ -470,7 +470,7 @@ export function Home({
                     {good.length > 0 && <span {...stylex.props(styles.meta)}>最新在前</span>}
                   </div>
                 </div>
-                {tripList}
+                {tripList(false)}
               </section>
               <section aria-labelledby="home-parks" {...stylex.props(styles.section)}>
                 <div {...stylex.props(styles.sectionHead)}>
@@ -481,21 +481,21 @@ export function Home({
                   </div>
                   <ParkSearchForm search={search} />
                 </div>
-                {parkList}
+                {parkList(false)}
               </section>
             </div>
           </>
         )}
         {section === "trips" && (
           <>
-            {toolbar("出行", good.length > 0 ? `${good.length} 次 · 最新在前` : "", newTrip)}
-            <div {...stylex.props(styles.body)}>{tripList}</div>
+            {toolbar("出行", good.length > 0 ? `${good.length} 次 · 步行 ${km(walked)}` : "", newTrip)}
+            <div {...stylex.props(styles.body)}>{tripList(true)}</div>
           </>
         )}
         {section === "parks" && (
           <>
             {toolbar("公园", `已下载 ${parks.parks.length} 个`, <ParkSearchForm search={search} />)}
-            <div {...stylex.props(styles.body)}>{parkList}</div>
+            <div {...stylex.props(styles.body)}>{parkList(true)}</div>
           </>
         )}
       </main>

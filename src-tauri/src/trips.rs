@@ -108,6 +108,7 @@ pub enum TripEntry {
         title: String,
         steps: usize,
         walk_meters: f64,
+        drive_meters: f64,
         /// The park file is gone: open asks to download it again.
         park_missing: bool,
     },
@@ -143,6 +144,12 @@ pub fn list(dir: &Path, park_exists: impl Fn(&str) -> bool) -> Result<Vec<TripEn
                     .steps
                     .iter()
                     .filter(|s| s.mode == Mode::Walk)
+                    .map(|s| s.meters)
+                    .sum(),
+                drive_meters: t
+                    .steps
+                    .iter()
+                    .filter(|s| s.mode == Mode::Drive)
                     .map(|s| s.meters)
                     .sum(),
                 steps: t.steps.len(),
@@ -678,7 +685,7 @@ mod tests {
             serde_json::to_value(&list[3]).unwrap(),
             serde_json::json!({
                 "file": old.file, "id": old.trip.id, "parkId": PARK, "parkName": NAME,
-                "date": "2026-11-28", "title": "Old", "steps": 2, "walkMeters": 2398.0,
+                "date": "2026-11-28", "title": "Old", "steps": 2, "walkMeters": 2398.0, "driveMeters": 1799.0,
                 "parkMissing": false,
             })
         );
