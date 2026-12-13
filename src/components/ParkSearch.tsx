@@ -198,7 +198,7 @@ export function ParkSearchForm({ search: s }: { search: ParkSearchState }) {
         value={s.query}
         onChange={(e) => s.setQuery(e.target.value)}
         onKeyDown={escape}
-        placeholder="搜索新公园，比如 Brown County"
+        placeholder="公园名字，比如 Turkey Run"
         autoComplete="off"
         spellCheck={false}
         {...stylex.props(styles.field)}
