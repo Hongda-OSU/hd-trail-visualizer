@@ -80,6 +80,8 @@ const styles = stylex.create({
     cursor: "pointer",
   },
   navOn: { fontWeight: 600, backgroundColor: { default: colors.surface2, ":hover": colors.surface2 } },
+  // Lifted half a pixel to sit level with the icon, as in Button.
+  navLabel: { position: "relative", top: -0.5 },
   navCount: { marginLeft: "auto", fontSize: 12, fontWeight: 400, color: colors.muted },
   // A recent trip: an icon, then its title over its date and park.
   recent: { gap: 14, paddingBlock: 6 },
@@ -238,8 +240,8 @@ function NavItem({
       {...stylex.props(styles.navItem, on && styles.navOn)}
     >
       <Icon name={icon} />
-      {label}
-      {count !== undefined && <span {...stylex.props(styles.navCount)}>{count}</span>}
+      <span {...stylex.props(styles.navLabel)}>{label}</span>
+      {count !== undefined && <span {...stylex.props(styles.navLabel, styles.navCount)}>{count}</span>}
     </button>
   );
 }

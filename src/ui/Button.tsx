@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from "react";
+import { Children, type ButtonHTMLAttributes } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colors, shadows } from "../tokens.stylex";
 
@@ -57,6 +57,12 @@ const styles = stylex.create({
     transitionProperty: "color",
     transitionDuration: "0.12s",
   },
+  // The system font draws words half a pixel below the middle of their
+  // line, so beside a centred icon they look low; lift them back.
+  label: {
+    position: "relative",
+    top: -0.5,
+  },
   disabled: {
     opacity: 0.45,
     cursor: "default",
@@ -86,7 +92,9 @@ export function Button({
         disabled && styles.disabled,
       )}
     >
-      {children}
+      {Children.map(children, (c) =>
+        typeof c === "string" || typeof c === "number" ? <span {...stylex.props(styles.label)}>{c}</span> : c,
+      )}
     </button>
   );
 }
