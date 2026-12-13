@@ -159,20 +159,22 @@ const styles = stylex.create({
     boxShadow: shadows.raised,
     borderColor: { default: colors.border, ":hover": colors.accentText },
   },
-  tripTitle: { fontWeight: 600, fontSize: 15, overflowWrap: "anywhere" },
-  tripTitleBesidePill: { paddingRight: 52 },
+  tripTitle: { fontWeight: 600, fontSize: 15, lineHeight: "21px", overflowWrap: "anywhere" },
+  tripTitleBesideLatest: { paddingRight: 56 },
+  // The newest trip gets an orange dot and a grey 上一次 beside the title's
+  // first line: a status, not a badge or a button.
   latest: {
     position: "absolute",
     top: 12,
     right: 12,
-    paddingBlock: 1,
-    paddingInline: 7,
-    borderRadius: 999,
-    backgroundColor: colors.surface2,
+    height: 21,
+    display: "flex",
+    alignItems: "center",
+    gap: 5,
     fontSize: 11,
-    fontWeight: 700,
-    color: colors.accentText,
+    color: colors.muted,
   },
+  latestDot: { width: 6, height: 6, borderRadius: "50%", backgroundColor: colors.accentText },
   tripSummary: { fontSize: 12, fontWeight: 600, color: colors.accentText },
   badTrip: { display: "flex", flexDirection: "column", gap: 4, paddingBlock: 12, paddingInline: 14, minWidth: 0 },
   file: { fontSize: 12, color: colors.muted, overflowWrap: "anywhere" },
@@ -253,7 +255,7 @@ function TripCard({ entry, latest, onOpen }: { entry: TripEntry; latest: boolean
   }
   return (
     <button type="button" onClick={() => onOpen(entry)} {...stylex.props(ui.card, styles.trip)}>
-      <span {...stylex.props(styles.tripTitle, latest && styles.tripTitleBesidePill)}>
+      <span {...stylex.props(styles.tripTitle, latest && styles.tripTitleBesideLatest)}>
         {entry.title || "（没有标题）"}
       </span>
       <span {...stylex.props(ui.note)}>
@@ -263,7 +265,12 @@ function TripCard({ entry, latest, onOpen }: { entry: TripEntry; latest: boolean
         {entry.steps === 0 ? "还没有路线" : `${entry.steps} 段 · 步行 ${km(entry.walkMeters)}`}
       </span>
       {entry.parkMissing && <span {...stylex.props(ui.error)}>公园文件不在，打开后可以重新下载</span>}
-      {latest && <span {...stylex.props(styles.latest)}>上一次</span>}
+      {latest && (
+        <span {...stylex.props(styles.latest)}>
+          <span {...stylex.props(styles.latestDot)} />
+          上一次
+        </span>
+      )}
     </button>
   );
 }
