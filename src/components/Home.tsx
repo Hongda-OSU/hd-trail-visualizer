@@ -402,7 +402,6 @@ export function Home({
       </div>
     </>
   );
-  const walked = good.reduce((sum, t) => sum + t.walkMeters, 0);
   const toolbar = (title: string, meta: string, right: ReactNode) => (
     <header data-tauri-drag-region {...stylex.props(styles.bar)}>
       <div {...stylex.props(styles.heading, styles.barHeading)}>
@@ -497,7 +496,7 @@ export function Home({
         )}
         {section === "trips" && (
           <>
-            {toolbar("出行", good.length > 0 ? `${good.length} 次 · 步行 ${km(walked)}` : "", newTrip)}
+            {toolbar("出行", good.length > 0 ? `${good.length} 次` : "", newTrip)}
             <div {...stylex.props(styles.body)}>{tripList(true)}</div>
           </>
         )}

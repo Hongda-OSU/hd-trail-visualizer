@@ -1,9 +1,10 @@
 // The 出行 page: every trip in one table that sorts by any column.
-// Sorted by date, the rows fall into years, each headed by its totals.
+// Sorted by date, the rows fall into years, each under a heading that
+// folds it away, as in Finder's list view.
 import { useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { km, shortPark, type TripEntry } from "../api";
-import { nextSort, SortHeader, table, ui, type Sort } from "../ui";
+import { Icon, nextSort, SortHeader, table, ui, type Sort } from "../ui";
 
 type Trip = Exclude<TripEntry, { error: string }>;
 type Bad = Extract<TripEntry, { error: string }>;
@@ -48,10 +49,26 @@ function byYear(trips: Trip[]): { year: string; trips: Trip[] }[] {
   return groups;
 }
 
-const total = (trips: Trip[], f: (t: Trip) => number) => trips.reduce((a, t) => a + f(t), 0);
+/** Where the folded years are kept, so they stay folded. */
+const FOLDED_YEARS = "foldedYears";
+
+function readFolded(): string[] {
+  try {
+    const years: unknown = JSON.parse(localStorage.getItem(FOLDED_YEARS) ?? "[]");
+    return Array.isArray(years) ? years.filter((y): y is string => typeof y === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 export function TripTable({ trips, onOpen }: { trips: TripEntry[]; onOpen: (t: Trip) => void }) {
   const [sort, setSort] = useState<Sort<Column>>({ key: "date", down: true });
+  const [folded, setFolded] = useState(readFolded);
+  const toggle = (year: string) => {
+    const next = folded.includes(year) ? folded.filter((y) => y !== year) : [...folded, year];
+    localStorage.setItem(FOLDED_YEARS, JSON.stringify(next));
+    setFolded(next);
+  };
   const good = trips.filter((t): t is Trip => !("error" in t));
   const bad = trips.filter((t): t is Bad => "error" in t);
   const rows = sorted(good, sort);
@@ -73,15 +90,23 @@ export function TripTable({ trips, onOpen }: { trips: TripEntry[]; onOpen: (t: T
             g.year && (
               <tr key={g.year}>
                 <td colSpan={COLUMNS.length} {...stylex.props(table.group)}>
-                  <span {...stylex.props(table.groupName)}>{g.year} 年</span>
-                  {g.trips.length} 次 · 步行 {km(total(g.trips, (t) => t.walkMeters))}
-                  {total(g.trips, (t) => t.driveMeters) > 0 && ` · 开车 ${km(total(g.trips, (t) => t.driveMeters))}`}
+                  <button
+                    type="button"
+                    aria-expanded={!folded.includes(g.year)}
+                    onClick={() => toggle(g.year)}
+                    {...stylex.props(table.groupToggle)}
+                  >
+                    <span {...stylex.props(table.groupChevron, folded.includes(g.year) && table.groupFolded)}>
+                      <Icon name="chevron" size={12} />
+                    </span>
+                    <span {...stylex.props(table.groupName)}>{g.year} 年</span>
+                  </button>
                 </td>
               </tr>
             ),
-            ...g.trips.map((t) => (
+            ...(folded.includes(g.year) ? [] : g.trips).map((t) => (
               <tr key={t.file} onClick={() => onOpen(t)} {...stylex.props(table.row)}>
-                <td {...stylex.props(table.td, table.wide)}>
+                <td {...stylex.props(table.td, table.wide, !!g.year && table.child)}>
                   <button type="button" title={t.title} {...stylex.props(table.name)}>
                     {t.title || "（没有标题）"}
                   </button>

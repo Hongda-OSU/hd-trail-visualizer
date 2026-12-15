@@ -66,18 +66,35 @@ export const table = stylex.create({
     color: colors.text,
     cursor: "pointer",
   },
-  // A heading row inside the table, such as a year and its totals.
+  // A heading row inside the table, such as a year, on a darker band
+  // like the section headings in Music and Mail.
   group: {
     height: 34,
-    paddingTop: 8,
+    paddingBlock: 0,
     paddingInline: 14,
     fontSize: 12,
     color: colors.muted,
+    backgroundColor: colors.window,
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: colors.surface2,
   },
   groupName: { marginRight: 10, fontSize: 13, fontWeight: 700, color: colors.text },
+  // A heading that folds its rows away: a chevron, then its name.
+  groupToggle: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    padding: 0,
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    color: colors.muted,
+    cursor: "pointer",
+  },
+  groupChevron: { display: "flex", transitionProperty: "transform", transitionDuration: "0.15s" },
+  groupFolded: { transform: "rotate(-90deg)" },
+  // A row under a heading that folds, indented past the heading's chevron.
+  child: { paddingLeft: 32 },
   sort: {
     display: "inline-flex",
     alignItems: "center",
