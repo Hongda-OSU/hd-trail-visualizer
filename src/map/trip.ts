@@ -23,14 +23,14 @@ const BADGE_TRIES = [0.5, 0.4, 0.6, 0.3, 0.7];
 /** How far a drive's arc bows out, as a share of its length. */
 const BULGE = 0.18;
 const PIN_DOT = 14;
-const PIN_SIZE = 29;
+const PIN_SIZE = 23;
 /** A pin on a lake names the lake: smaller, in the water's colour, with no dot, as in M0. */
-const LAKE_PIN_SIZE = 25;
+const LAKE_PIN_SIZE = 20;
 /** A pin named after a lake this close to it, in metres, is on the lake too: placed on its shore. */
 const LAKE_NEAR_M = 100;
-const NOTE_SIZE = 26;
+const NOTE_SIZE = 21;
 /** From a pin's name down to its note. */
-const NOTE_DY = 30;
+const NOTE_DY = 24;
 /** From a pin's dot to its name, past the room names keep from the dot. */
 const PIN_GAP = 10;
 /** How much farther from the dot a pin's name may go when lines are in the way. */

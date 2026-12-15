@@ -220,7 +220,7 @@ describe("renderBaseMap", () => {
   it("draws at other zooms with lines and text the same size in pixels", () => {
     const sizes = (svg: string) => new Set(svg.match(/(stroke-width|font-size)="[\d.]+"/g));
     const one = renderBaseMap(park, frame, crayon);
-    expect(sizes(one.svg)).toContain('font-size="21"');
+    expect(sizes(one.svg)).toContain('font-size="17"');
     expect(renderBaseMap(park, frame, crayon, { zoom: 1 }).svg).toBe(one.svg);
     for (const zoom of [0.5, 2]) {
       const other = renderBaseMap(park, frame, crayon, { zoom });

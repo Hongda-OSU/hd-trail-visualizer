@@ -36,9 +36,9 @@ const LABEL_OFFSET = 8;
 const MIN_NAMED_LAKE_PX = 12;
 /** How far past the frame water is still drawn, so its cut edge never shows. */
 const CLIP_PAD = 40;
-const ROUTE_SIZE = 21;
-const LAKE_SIZE = 20;
-const TRAIL_SIZE = 17;
+const ROUTE_SIZE = 17;
+const LAKE_SIZE = 16;
+const TRAIL_SIZE = 14;
 
 type Line = Feature & { geometry: { type: "LineString"; coordinates: LngLat[] } };
 
