@@ -2,7 +2,7 @@
 // names, drawn with rough.js in the order and with the parameters of
 // the M0 prototype; with a trip, its steps and pins over it.
 
-import { inSmallNetwork, length, pointAt, simplify, type XY } from "./geometry";
+import { clipRing, inSmallNetwork, length, pointAt, simplify, type XY } from "./geometry";
 import { PX_PER_M, makeProjection, type Projection } from "./projection";
 import type { MapStyle } from "./styles";
 import { placeLabels, type Label, type Spot } from "./labels";
@@ -34,6 +34,8 @@ const LABEL_TRIES = [0.5, 0.3, 0.7, 0.15, 0.85];
 const LABEL_OFFSET = 8;
 /** Zoomed out, lakes smaller than this across go unnamed. */
 const MIN_NAMED_LAKE_PX = 12;
+/** How far past the frame water is still drawn, so its cut edge never shows. */
+const CLIP_PAD = 40;
 const ROUTE_SIZE = 21;
 const LAKE_SIZE = 20;
 const TRAIL_SIZE = 17;
@@ -209,6 +211,10 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
   }
   const lines = (pred: (f: Feature) => boolean) => visibleLines.filter((f) => !small.has(f.id) && pred(f));
 
+  // Water is drawn only a little past the frame: a lake reaching far
+  // beyond it, such as Lake Michigan beside a city park, would otherwise
+  // be drawn and hatched whole, hundreds of kilometres of it.
+  const clipBox: Box = [-CLIP_PAD, -CLIP_PAD, W + CLIP_PAD, H + CLIP_PAD];
   const water: string[] = [];
   const waterRings: { name?: string; ring: XY[] }[] = [];
   const lakes: { name: string; ring: XY[] }[] = [];
@@ -219,8 +225,10 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     const ring = path(outer);
     waterRings.push({ name: f.properties.name, ring });
     if (f.properties.name) lakes.push({ name: f.properties.name, ring });
+    const shown = clipRing(ring, clipBox);
+    if (shown.length < 3) continue;
     water.push(
-      pen.polygon(ring, {
+      pen.polygon(shown, {
         fill: style.water.fill,
         fillStyle: style.water.fillStyle,
         hachureGap: style.water.gap,
@@ -231,8 +239,10 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
       }),
     );
     for (const hole of holes) {
+      const shownHole = clipRing(path(hole), clipBox);
+      if (shownHole.length < 3) continue;
       water.push(
-        pen.polygon(path(hole), {
+        pen.polygon(shownHole, {
           fill: style.paper,
           fillStyle: "solid",
           stroke: style.water.stroke,

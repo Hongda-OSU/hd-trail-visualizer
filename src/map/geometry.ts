@@ -107,3 +107,31 @@ export function inSmallNetwork(lines: XY[][], min: number): boolean[] {
   lines.forEach((pts, i) => total.set(root(i), (total.get(root(i)) ?? 0) + length(pts)));
   return lines.map((_, i) => total.get(root(i))! < min);
 }
+
+/**
+ * The part of a ring inside `[left, top, right, bottom]` (Sutherland–
+ * Hodgman); empty if none is. A concave ring may come back joined along
+ * the box's edge, so the box should reach past whatever is shown.
+ */
+export function clipRing(ring: XY[], [x0, y0, x1, y1]: [number, number, number, number]): XY[] {
+  const edges: [(p: XY) => boolean, (a: XY, b: XY) => XY][] = [
+    [(p) => p[0] >= x0, (a, b) => [x0, a[1] + ((b[1] - a[1]) * (x0 - a[0])) / (b[0] - a[0])]],
+    [(p) => p[0] <= x1, (a, b) => [x1, a[1] + ((b[1] - a[1]) * (x1 - a[0])) / (b[0] - a[0])]],
+    [(p) => p[1] >= y0, (a, b) => [a[0] + ((b[0] - a[0]) * (y0 - a[1])) / (b[1] - a[1]), y0]],
+    [(p) => p[1] <= y1, (a, b) => [a[0] + ((b[0] - a[0]) * (y1 - a[1])) / (b[1] - a[1]), y1]],
+  ];
+  let out = ring;
+  for (const [isIn, cut] of edges) {
+    const pts = out;
+    out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const [a, b] = [pts[(i + pts.length - 1) % pts.length], pts[i]];
+      if (isIn(b)) {
+        if (!isIn(a)) out.push(cut(a, b));
+        out.push(b);
+      } else if (isIn(a)) out.push(cut(a, b));
+    }
+    if (!out.length) break;
+  }
+  return out;
+}

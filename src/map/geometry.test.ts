@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { along, haversine, inSmallNetwork, inside, simplify, type XY } from "./geometry";
+import { along, clipRing, haversine, inSmallNetwork, inside, simplify, type XY } from "./geometry";
 
 describe("simplify", () => {
   it("drops points that stay within the tolerance", () => {
@@ -89,5 +89,52 @@ describe("haversine", () => {
 
   it("is zero between a point and itself", () => {
     expect(haversine([-86.2, 39.1], [-86.2, 39.1])).toBe(0);
+  });
+});
+
+describe("clipRing", () => {
+  const box: [number, number, number, number] = [0, 0, 10, 10];
+  const area = (ring: XY[]) =>
+    Math.abs(
+      ring.reduce((sum, [x, y], i) => {
+        const [nx, ny] = ring[(i + 1) % ring.length];
+        return sum + x * ny - nx * y;
+      }, 0),
+    ) / 2;
+
+  it("keeps a ring inside the box as it is", () => {
+    const ring: XY[] = [
+      [2, 2],
+      [8, 2],
+      [5, 8],
+    ];
+    expect(clipRing(ring, box)).toEqual(ring);
+  });
+
+  it("cuts a ring at the box's edges", () => {
+    const corner: XY[] = [
+      [5, 5],
+      [15, 5],
+      [5, 15],
+    ];
+    const cut = clipRing(corner, box);
+    expect(area(cut)).toBeCloseTo(25);
+    expect(cut.every(([x, y]) => x >= 0 && x <= 10 && y >= 0 && y <= 10)).toBe(true);
+    const around: XY[] = [
+      [-10, 5],
+      [5, -10],
+      [20, 5],
+      [5, 20],
+    ];
+    expect(area(clipRing(around, box))).toBeCloseTo(100);
+  });
+
+  it("gives nothing for a ring outside the box", () => {
+    const ring: XY[] = [
+      [20, 20],
+      [30, 20],
+      [25, 30],
+    ];
+    expect(clipRing(ring, box)).toEqual([]);
   });
 });

@@ -180,6 +180,43 @@ describe("renderBaseMap", () => {
     }
   });
 
+  it("draws only the part of a lake near the frame", () => {
+    // A lake hundreds of kilometres across, as Lake Michigan beside a city park.
+    const lake: Park = {
+      ...park,
+      features: [
+        ...park.features,
+        {
+          type: "Feature",
+          id: "relation/9",
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [-90, 35],
+                [-80, 35],
+                [-80, 45],
+                [-90, 45],
+                [-90, 35],
+              ],
+            ],
+          },
+          properties: { natural: "water", name: "Big Lake" },
+        },
+      ],
+    };
+    const { svg, proj } = renderBaseMap(lake, frame, crayon);
+    const water = svg.split('data-layer="water">')[1].split('<g data-layer="rivers">')[0];
+    const numbers = [...water.matchAll(/ d="([^"]+)"/g)].flatMap((m) => m[1].match(/-?\d+(\.\d+)?/g)!.map(Number));
+    const xs = numbers.filter((_, i) => i % 2 === 0);
+    const ys = numbers.filter((_, i) => i % 2 === 1);
+    // Past the frame by the clip's 40 px, and a little wobble.
+    expect(Math.min(...xs)).toBeGreaterThan(-60);
+    expect(Math.max(...xs)).toBeLessThan(proj.width + 60);
+    expect(Math.min(...ys)).toBeGreaterThan(-60);
+    expect(Math.max(...ys)).toBeLessThan(proj.height + 60);
+  });
+
   it("draws at other zooms with lines and text the same size in pixels", () => {
     const sizes = (svg: string) => new Set(svg.match(/(stroke-width|font-size)="[\d.]+"/g));
     const one = renderBaseMap(park, frame, crayon);
