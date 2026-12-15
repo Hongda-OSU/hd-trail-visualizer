@@ -1,7 +1,7 @@
 // Searching OpenStreetMap for a park to download. The search field sits
 // beside the 公园 heading and its results above the downloaded parks, so
 // the state lives in a hook the page holds.
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { api, errorText, type Candidate } from "../api";
 import type { Parks } from "../hooks/useParks";
@@ -147,29 +147,46 @@ export function useParkSearch() {
   const [results, setResults] = useState<Candidate[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Counts searches, so one that answers after the field was cleared is dropped.
+  const latest = useRef(0);
 
   async function search(e: FormEvent) {
     e.preventDefault();
     if (!query.trim() || searching) return;
+    const id = ++latest.current;
     setSearching(true);
     setError(null);
     try {
-      setResults(await api.searchParks(query));
+      const found = await api.searchParks(query);
+      if (id === latest.current) setResults(found);
     } catch (err) {
-      setError(errorText(err));
+      if (id === latest.current) setError(errorText(err));
     } finally {
-      setSearching(false);
+      if (id === latest.current) setSearching(false);
     }
+  }
+
+  /** Folds the results away, and drops a search still under way. */
+  function fold() {
+    latest.current++;
+    setResults(null);
+    setError(null);
+    setSearching(false);
   }
 
   /** Empties the field and folds the results away. */
   function clear() {
     setQuery("");
-    setResults(null);
-    setError(null);
+    fold();
   }
 
-  return { query, setQuery, results, searching, error, search, clear };
+  /** Types in the field; emptying it, as macOS search fields do, ends the search. */
+  function type(text: string) {
+    setQuery(text);
+    if (!text.trim()) fold();
+  }
+
+  return { query, type, results, searching, error, search, clear };
 }
 
 export type ParkSearchState = ReturnType<typeof useParkSearch>;
@@ -196,7 +213,7 @@ export function ParkSearchForm({ search: s }: { search: ParkSearchState }) {
       <input
         id="park-search"
         value={s.query}
-        onChange={(e) => s.setQuery(e.target.value)}
+        onChange={(e) => s.type(e.target.value)}
         onKeyDown={escape}
         placeholder="公园名字，比如 Turkey Run"
         autoComplete="off"
