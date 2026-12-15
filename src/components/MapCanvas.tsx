@@ -49,12 +49,25 @@ function swallowClick() {
 }
 
 /**
- * The zoom to draw the map at for a zoom on screen: the nearest power of
- * √2, so lines and names show within a fifth of their drawn size, and
- * names stay put while zooming within a step.
+ * Zoomed out, names, lines and handles shrink with the map, as a picture
+ * would, down to this share of their size: a whole park in a small
+ * window is not covered in full-size names.
+ */
+const MIN_INK = 0.7;
+
+/** How big names, lines and handles show at a zoom on screen, as a share of their size. */
+function inkAt(k: number): number {
+  return Math.min(1, Math.max(MIN_INK, k));
+}
+
+/**
+ * The zoom to draw the map at for a zoom on screen: zoomed out, closer
+ * than shown, so it shrinks as `inkAt` says; then the nearest power of
+ * √2, so lines and names show within a fifth of that size, and names
+ * stay put while zooming within a step.
  */
 function drawZoom(k: number): number {
-  return Math.min(MAX_ZOOM, 2 ** (Math.round(Math.log2(k) * 2) / 2));
+  return Math.min(MAX_ZOOM, 2 ** (Math.round(Math.log2(k / inkAt(k)) * 2) / 2));
 }
 
 /** Whether two trips draw the same, with each line compared by identity. */
@@ -176,6 +189,8 @@ export function MapCanvas({
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const [hover, setHover] = useState<Hover | null>(null);
   const [drawing, setDrawing] = useState<{ zoom: number; svg: string } | null>(null);
+  // How big handles and dots show, set as the map is drawn so they shrink with it.
+  const [ink, setInk] = useState(1);
   const tripRef = useRef(trip);
   // Read by the zoom behaviour, which is set up once per park.
   const tracing = useRef(false);
@@ -236,6 +251,8 @@ export function MapCanvas({
         byZoom.set(z, markup);
       }
       setDrawing((d) => (d?.zoom === z && d.svg === markup ? d : { zoom: z, svg: markup }));
+      // Zoomed in, handles keep their size, as names do.
+      setInk(k < 1 ? Math.min(1, k / z) : 1);
     },
     [park, frame],
   );
@@ -563,7 +580,7 @@ export function MapCanvas({
                 key={i}
                 d={`M${x} ${y}h0`}
                 stroke={m.color}
-                strokeWidth={12}
+                strokeWidth={12 * ink}
                 strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
               />
@@ -575,8 +592,20 @@ export function MapCanvas({
             const d = `M${x} ${y}h0.001`;
             return (
               <g key={i} data-handle={i} {...stylex.props(styles.handle)}>
-                <path d={d} stroke={h.color} strokeWidth={16} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-                <path d={d} stroke="#ffffff" strokeWidth={8} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                <path
+                  d={d}
+                  stroke={h.color}
+                  strokeWidth={16 * ink}
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+                <path
+                  d={d}
+                  stroke="#ffffff"
+                  strokeWidth={8 * ink}
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                />
               </g>
             );
           })}
