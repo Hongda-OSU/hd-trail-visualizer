@@ -15,6 +15,33 @@ export const ui = stylex.create({
     fontSize: 12,
     lineHeight: 1.5,
   },
+  // A form's row: a short label, then its control.
+  field: { display: "flex", alignItems: "center", gap: 12 },
+  fieldLabel: { flexGrow: "0", flexShrink: "0", flexBasis: "28px", fontSize: 12, color: colors.muted },
+  // A text box, and the buttons that stand in a row like one.
+  control: {
+    flexGrow: "1",
+    flexShrink: "1",
+    flexBasis: "0%",
+    minWidth: 0,
+    height: 30,
+    margin: 0,
+    paddingBlock: 0,
+    paddingInline: 10,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: { default: colors.border, ":focus": colors.accentText },
+    borderRadius: 7,
+    outline: "none",
+    backgroundColor: colors.surface,
+    color: colors.text,
+    fontFamily: "inherit",
+    fontSize: 13,
+    fontWeight: 400,
+    "::placeholder": { color: colors.muted, opacity: 0.7 },
+  },
+  // The control whose menu or calendar is out.
+  controlOpen: { borderColor: colors.accentText },
   textInput: {
     minWidth: 0,
     minHeight: 36,

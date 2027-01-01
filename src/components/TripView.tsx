@@ -1,6 +1,7 @@
 // A trip over its park's map, open for editing: trace walks or place
 // points, drag them, add, split, rub out and delete steps, add pins,
-// write notes, undo; and from there, its export page.
+// write notes, undo, change its title or date from its title in the
+// toolbar; and from there, its export page.
 // It saves itself, and asks first when going back, closing the window
 // or quitting would lose something.
 import { useEffect, useMemo, useState } from "react";
@@ -19,6 +20,7 @@ import { LookSwitch } from "./LookSwitch";
 import { MapCanvas, type Handle, type Mark } from "./MapCanvas";
 import { mapPage } from "./ParkMap";
 import { StepList } from "./StepList";
+import { TripTitle } from "./TripTitle";
 
 const styles = stylex.create({
   body: { flexGrow: "1", flexShrink: "1", flexBasis: "auto", minHeight: 0, display: "flex" },
@@ -237,14 +239,19 @@ export function TripView({
           <Icon name="back" />
           {backTo}
         </Button>
-        <div data-tauri-drag-region {...stylex.props(mapPage.title)}>
-          <span {...stylex.props(mapPage.name)}>{trip ? trip.title || "（没有标题）" : file}</span>
-          {trip && (
-            <span {...stylex.props(mapPage.meta)}>
-              {trip.date} · {trip.parkName}
-            </span>
-          )}
-        </div>
+        {trip ? (
+          <TripTitle
+            title={trip.title}
+            date={trip.date}
+            parkName={trip.parkName}
+            onTitle={editor.setTitle}
+            onDate={editor.setDate}
+          />
+        ) : (
+          <div data-tauri-drag-region {...stylex.props(mapPage.title)}>
+            <span {...stylex.props(mapPage.name)}>{file}</span>
+          </div>
+        )}
         <LookSwitch />
         <Button disabled={!editor.canUndo} title="撤销（⌘Z）" onClick={undo}>
           <Icon name="undo" />

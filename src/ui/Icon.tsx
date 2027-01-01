@@ -1,6 +1,7 @@
 // Stroke icons, 16 px by default, drawn in the current text colour.
 const PATHS = {
   back: "M15 6l-6 6 6 6",
+  forward: "M9 6l6 6-6 6",
   chevron: "M6 9l6 6 6-6",
   plus: "M12 5v14M5 12h14",
   minus: "M5 12h14",
@@ -19,6 +20,8 @@ const PATHS = {
   pencil: "M4 20h4L19 9l-4-4L4 16z M13 7l4 4",
   share: "M12 3v12 M7 8l5-5 5 5 M5 13v7h14v-7",
   copy: "M9 9h11v11H9z M5 15V4h11",
+  calendar: "M5 6h14v14H5z M5 10h14 M9 3v4 M15 3v4",
+  check: "M5 12.5l4.5 4.5L19 7.5",
 };
 
 export type IconName = keyof typeof PATHS;
