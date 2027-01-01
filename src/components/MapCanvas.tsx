@@ -558,8 +558,9 @@ export function MapCanvas({
               points={line.map((p) => p.join(",")).join(" ")}
               fill="none"
               stroke={look.walk.stroke}
-              strokeOpacity={0.55}
-              strokeWidth={5}
+              strokeOpacity={0.9}
+              // Zoomed out the trail under it is thinner, so the highlight is too.
+              strokeWidth={6 * ink}
               strokeLinecap="round"
               strokeLinejoin="round"
               vectorEffect="non-scaling-stroke"
