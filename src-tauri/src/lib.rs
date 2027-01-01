@@ -281,9 +281,9 @@ async fn export_picture(window: Window, request: Request<'_>) -> Result<Option<S
     Ok(Some(path.display().to_string()))
 }
 
-/// Asks for a folder and copies trip `file` and its park into its
-/// `trips/` and `parks/`. The folder, or none when the dialog is
-/// cancelled.
+/// Asks for a folder and copies trip `file`, its park and its photos
+/// into its `trips/`, `parks/` and `photos/`. The folder, or none when
+/// the dialog is cancelled.
 #[tauri::command]
 async fn export_trip(window: Window, file: String) -> Result<Option<String>, String> {
     let Some(dir) = export_dialog(&window)
@@ -294,7 +294,7 @@ async fn export_trip(window: Window, file: String) -> Result<Option<String>, Str
         return Ok(None);
     };
     let dir = dir.into_path().map_err(|e| format!("无效的文件夹：{e}"))?;
-    export::copy_trip(&trips::dir(), &park::dir(), &file, &dir)?;
+    export::copy_trip(&trips::dir(), &park::dir(), &photos::dir(), &file, &dir)?;
     Ok(Some(dir.display().to_string()))
 }
 

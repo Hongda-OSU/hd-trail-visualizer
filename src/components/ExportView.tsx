@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { api, errorText } from "../api";
-import { PNG_SCALE, exportSvg, pngBytes, rasterize, rgbaPixels } from "../exportPicture";
+import { PNG_SCALE, exportSvg, jpegDataUrl, pngBytes, rasterize, rgbaPixels } from "../exportPicture";
 import type { ExportPicture } from "../map/export";
 import type { Park, Trip } from "../map/types";
 import { colors, shadows } from "../tokens.stylex";
@@ -88,11 +88,29 @@ export function ExportView({
   const [busy, setBusy] = useState<Action | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // How many of the trip's photos could not be read, and so are not in the picture.
+  const [unread, setUnread] = useState(0);
 
   useEffect(() => {
     let live = true;
-    exportSvg(park, trip).then(
-      (p) => live && setPicture(p),
+    const draw = async () => {
+      const photos = trip.photos ?? [];
+      const read = await Promise.allSettled(photos.map((p) => api.photoPicture(trip.id, p.file)));
+      const pictures: Record<string, string> = {};
+      read.forEach((r, i) => {
+        if (r.status === "fulfilled") pictures[photos[i].file] = jpegDataUrl(r.value);
+      });
+      // A photo whose picture is gone is left out, not stuck on blank.
+      const shown = photos.filter((p) => p.file in pictures);
+      const picture = await exportSvg(park, { ...trip, photos: shown }, pictures);
+      return { picture, unread: photos.length - shown.length };
+    };
+    draw().then(
+      (drawn) => {
+        if (!live) return;
+        setPicture(drawn.picture);
+        setUnread(drawn.unread);
+      },
       (e) => live && setError(`画不出导出的图：${errorText(e)}`),
     );
     return () => {
@@ -176,6 +194,7 @@ export function ExportView({
               倍）；复制后可以直接粘贴到微信。
             </p>
           )}
+          {unread > 0 && <p {...stylex.props(ui.error)}>有 {unread} 张照片读不到，没有画进图里。</p>}
           {busy && <p {...stylex.props(ui.note)}>{BUSY[busy]}</p>}
           {done && <p {...stylex.props(ui.note, styles.status)}>{done}</p>}
           {error && <p {...stylex.props(ui.error, styles.status)}>{error}</p>}
@@ -187,7 +206,7 @@ export function ExportView({
             <p {...stylex.props(ui.note)}>
               {saveError
                 ? `最近的改动没能保存（${saveError}），回到编辑页存上以后再导出。`
-                : "给旅行攻略站用：在选的文件夹里写进 trips/ 和 parks/ 两个文件夹。"}
+                : "给旅行攻略站用：在选的文件夹里写进 trips/ 和 parks/ 两个文件夹，有照片时还有 photos/。"}
             </p>
           </div>
         </aside>

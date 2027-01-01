@@ -4,7 +4,7 @@
 // load on the first export.
 import wasmUrl from "harfbuzzjs/dist/harfbuzz-subset.wasm?url";
 import { renderExport, type ExportPicture, type ExportTrip } from "./map/export";
-import { FONT_FILES, embedFonts, hbSubset, type HbSubsetExports, type Subset } from "./map/fonts";
+import { FONT_FILES, base64, embedFonts, hbSubset, type HbSubsetExports, type Subset } from "./map/fonts";
 import type { Park } from "./map/types";
 
 /** PNG and the clipboard get the picture at this many times its size (PRD §6.4). */
@@ -38,9 +38,21 @@ function loadTools() {
   return tools;
 }
 
-/** The trip's export as a whole SVG file, its fonts inside. */
-export async function exportSvg(park: Park, trip: ExportTrip): Promise<ExportPicture> {
-  const picture = renderExport(park, trip);
+/** A photo's JPEG as a data URL, to go inside an SVG. */
+export function jpegDataUrl(bytes: ArrayBuffer): string {
+  return `data:image/jpeg;base64,${base64(new Uint8Array(bytes))}`;
+}
+
+/**
+ * The trip's export as a whole SVG file, its fonts inside, and its
+ * photos from `pictures`: data URLs by file.
+ */
+export async function exportSvg(
+  park: Park,
+  trip: ExportTrip,
+  pictures: Record<string, string> = {},
+): Promise<ExportPicture> {
+  const picture = renderExport(park, trip, pictures);
   const { subset, fonts } = await loadTools();
   return { ...picture, svg: embedFonts(picture.svg, fonts, subset) };
 }

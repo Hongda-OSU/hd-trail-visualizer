@@ -14,7 +14,7 @@ Work in progress: parks, the hand-drawn map, drawing trips, photo stamps and exp
 - Draw a day's trip as numbered steps with notes and named pins: trace a walk or click points along it and it snaps to the trails; click where a drive ends for a dashed line; undo with ⌘Z, and trips save as you draw
 - Import a walk from an Apple Watch track (GPX), split a walk in two where you click its line, rub part of it out, or trace part of it again
 - Stick photos on the map as postage stamps: each goes beside the place its HEIC or JPEG says it was taken, clear of the route, with a thin line to that place; drag a stamp to move it and write a few words in its bottom margin
-- Export the trip as a picture with the steps listed beside the map: PNG at twice the size, SVG with its fonts inside, or copy it to paste into WeChat; export the trip file with its park for the travel-guide site
+- Export the trip as a picture with the steps listed beside the map: PNG at twice the size, SVG with its fonts inside, or copy it to paste into WeChat; export the trip file with its park and photos for the travel-guide site
 
 ## Tech Stack
 
@@ -68,7 +68,7 @@ To draw a trip:
 6. To fix a stretch of a traced or imported walk that took the wrong trail, select it, click the pencil, zoom in, and drag from a point on its line along the trail you walked to another point on its line. The stroke replaces the line between the two points; ending where it began adds a loop. Esc stops redrawing.
 7. To add photos, click the add-photo button in the panel's photo section and pick HEIC or JPEG files. A photo that records where it was taken goes on the map there; one that does not, or that was taken off the map, follows the pointer until you click its place. Click a stamp or its row to select it, drag the stamp to move it, drag the dot to move the place, and write a few words for its bottom margin. The app keeps a small copy of each photo and never changes the original.
 
-To export a trip, click the export button at the top right; it needs at least one finished step. The export page copies the picture to paste into WeChat, saves it as a PNG at twice the size, or saves it as an SVG with its fonts inside, so it looks the same on any computer. Exporting the trip file writes the trip and its park into `trips/` and `parks/` in a folder you pick, laid out like the app's data folder. Save dialogs open in Downloads; Esc goes back to editing. The park file is derived from OpenStreetMap, so share it only under the Open Database License.
+To export a trip, click the export button at the top right; it needs at least one finished step. The export page copies the picture to paste into WeChat, saves it as a PNG at twice the size, or saves it as an SVG with its fonts inside, so it looks the same on any computer. The picture shows the photo stamps too, and the SVG holds the photos inside it. Exporting the trip file writes the trip, its park and its photos into `trips/`, `parks/` and `photos/` in a folder you pick, laid out like the app's data folder. Save dialogs open in Downloads; Esc goes back to editing. The park file is derived from OpenStreetMap, so share it only under the Open Database License.
 
 To get Apple Watch tracks, open the Health app on the iPhone, tap your picture, choose Export All Health Data, and send `export.zip` to the Mac. Each workout's track is a `.gpx` file in `apple_health_export/workout-routes/`. The zip holds all your health data, so delete it once the tracks are imported.
 

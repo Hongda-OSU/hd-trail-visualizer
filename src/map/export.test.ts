@@ -236,6 +236,43 @@ describe("renderExport", () => {
     expect(renderExport(park, day).svg).toBe(renderExport(park, day).svg);
   });
 
+  it("sticks the trip's photos on as stamps, with room for where they were taken", () => {
+    // Taken well east of everything else the trip shows.
+    const away: LngLat = [-86.19, 39.166];
+    const photos = [
+      {
+        id: "ph1",
+        file: "ph1.jpg",
+        width: 1200,
+        height: 900,
+        lngLat: [-86.24, 39.165] as LngLat,
+        caption: "Ogle Lake",
+      },
+      { id: "ph2", file: "ph2.jpg", width: 900, height: 1200, lngLat: away },
+    ];
+    const href = "data:image/jpeg;base64,/9j/4AAQ";
+    const { svg, width, height } = renderExport(park, { ...day, photos }, { "ph1.jpg": href });
+    expect(svg).toBe(renderExport(park, { ...day, photos }, { "ph1.jpg": href }).svg);
+    const stamps = svg.slice(svg.indexOf('data-layer="stamps"'), svg.indexOf('data-layer="furniture"'));
+    expect(stamps.match(/data-photo="/g)).toHaveLength(2);
+    // One with its picture and its words, one blank; 128 pixels on the longer side.
+    expect(stamps).toContain(`<image href="${href}" x="-64" y="-57.28" width="128" height="96"`);
+    expect(texts(stamps)).toEqual(["Ogle Lake"]);
+    expect(stamps.match(/<rect x="-48" y="-64" width="96" height="128" fill="#d9d2c1"/g)).toHaveLength(1);
+    // The map reaches the far photo's place, and each stamp is whole inside it.
+    const plain = exportFrame(day.steps, day.pins);
+    const wider = exportFrame(day.steps, day.pins, MAP_H, [away]);
+    expect(wider.frame[2]).toBeGreaterThan(away[0]);
+    expect(plain.frame[2]).toBeLessThan(wider.frame[2]);
+    for (const m of stamps.matchAll(/data-photo="[^"]+" transform="translate\(([\d.-]+) ([\d.-]+)\)/g)) {
+      const [x, y] = [Number(m[1]), Number(m[2])];
+      expect(x > 64 && x < width - PANEL_W - 64 && y > 64 && y < height - 64).toBe(true);
+    }
+    // A trip with no photos has no stamps at all.
+    expect(renderExport(park, day).svg).not.toContain('data-layer="stamps"');
+    expect(renderExport(park, { ...day, photos: [] }).svg).toBe(renderExport(park, day).svg);
+  });
+
   it("lays out map and panel as M0", () => {
     const { svg, width, height } = renderExport(park, day);
     const map = exportFrame(day.steps, day.pins);

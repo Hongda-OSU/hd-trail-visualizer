@@ -1,7 +1,7 @@
 // The picture an export saves, laid out as M0's: the map framed around
-// the trip, with a scale bar, north arrow and attribution, and beside it
-// a panel with the title, date, steps and legend (PRD §6.4). The fonts
-// go in afterwards with `embedFonts`.
+// the trip, with a scale bar, north arrow and attribution, its photos
+// stuck on as stamps, and beside it a panel with the title, date, steps
+// and legend (PRD §6.4). The fonts go in afterwards with `embedFonts`.
 
 import { renderBaseMap } from "./basemap";
 import { distToSegment, type XY } from "./geometry";
@@ -9,10 +9,10 @@ import { PX_PER_M, frameAround, makeProjection } from "./projection";
 import { styleById, type MapStyle } from "./styles";
 import { Pen, attrs, esc, fontFamily, fontSize, halo, haloBox, textWidth, type Anchor, type Box } from "./svg";
 import { driveArc } from "./trip";
-import type { BBox, Park, Pin, Step, Trip } from "./types";
+import type { BBox, LngLat, Park, Pin, Step, Trip } from "./types";
 
 /** What an export draws of a trip; a trip file holds more. */
-export type ExportTrip = Pick<Trip, "title" | "date" | "steps" | "pins" | "style">;
+export type ExportTrip = Pick<Trip, "title" | "date" | "steps" | "pins" | "style" | "photos">;
 
 /** The map's height, unless the panel needs more. */
 export const MAP_H = 1080;
@@ -76,12 +76,13 @@ export interface ExportFrame {
 }
 
 /**
- * The map around `steps` and `pins` at least `MARGIN` from its edges:
- * as close as fits `MAP_H`, and as wide as the trip, from 4:5 to 16:9.
- * A taller `height` shows more above and below at the same scale.
+ * The map around `steps`, `pins` and `places`, such as where the trip's
+ * photos were taken, at least `MARGIN` from its edges: as close as fits
+ * `MAP_H`, and as wide as the trip, from 4:5 to 16:9. A taller `height`
+ * shows more above and below at the same scale.
  */
-export function exportFrame(steps: Step[], pins: Pin[], height = MAP_H): ExportFrame {
-  const pts = [...steps.flatMap((s) => s.path), ...pins.map((p) => p.lngLat)];
+export function exportFrame(steps: Step[], pins: Pin[], height = MAP_H, places: LngLat[] = []): ExportFrame {
+  const pts = [...steps.flatMap((s) => s.path), ...pins.map((p) => p.lngLat), ...places];
   if (!pts.length) throw new Error("没有可以导出的路线");
   const lngs = pts.map((p) => p[0]);
   const lats = pts.map((p) => p[1]);
@@ -117,14 +118,24 @@ export interface ExportPicture {
   height: number;
 }
 
-/** The whole picture: map and panel, `MAP_H` tall or more, without fonts. */
-export function renderExport(park: Park, trip: ExportTrip): ExportPicture {
+/**
+ * The whole picture: map and panel, `MAP_H` tall or more, without fonts.
+ * `pictures` holds each photo's picture by its file, as a data URL so
+ * the SVG needs nothing beside it; a photo without one is a blank stamp.
+ */
+export function renderExport(park: Park, trip: ExportTrip, pictures: Record<string, string> = {}): ExportPicture {
   const style = styleById(trip.style);
   const steps = finishedSteps(trip.steps);
   if (!steps.length) throw new Error("还没有画完的路线，不能导出");
+  const photos = trip.photos ?? [];
   const panel = layoutPanel(style, trip, steps, park.osmBase);
   const height = Math.max(MAP_H, Math.ceil(panel.bottom + SOURCE_GAP + SOURCE_DY));
-  const { frame, zoom, width } = exportFrame(steps, trip.pins, height);
+  const { frame, zoom, width } = exportFrame(
+    steps,
+    trip.pins,
+    height,
+    photos.map((p) => p.lngLat),
+  );
   const proj = makeProjection(frame, PX_PER_M * zoom);
   const lines = steps.map((s): XY[] => {
     const path = s.path.map(proj.project);
@@ -142,10 +153,11 @@ export function renderExport(park: Park, trip: ExportTrip): ExportPicture {
 
   const pen = new Pen();
   const map = renderBaseMap(park, frame, style, {
-    trip: { steps, pins: trip.pins },
+    trip: { steps, pins: trip.pins, photos },
     zoom,
     pen,
     avoid: furniture.boxes,
+    stamps: { hrefs: pictures },
   });
   const total = width + PANEL_W;
   const svg =
