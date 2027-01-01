@@ -6,7 +6,7 @@
 // or quitting would lose something.
 import { useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { api, day, errorText, osmIdOf } from "../api";
+import { api, errorText, osmIdOf } from "../api";
 import type { Parks } from "../hooks/useParks";
 import { useLook } from "../hooks/useLook";
 import { useTripEditor } from "../hooks/useTripEditor";
@@ -24,7 +24,18 @@ import { TripTitle } from "./TripTitle";
 
 const styles = stylex.create({
   body: { flexGrow: "1", flexShrink: "1", flexBasis: "auto", minHeight: 0, display: "flex" },
-  map: { flexGrow: "1", flexShrink: "1", flexBasis: "auto", minWidth: 0, display: "flex", flexDirection: "column" },
+  // The undo icon has its own room round it, so it stands nearer the export button than the bar's gap.
+  actions: { display: "flex", alignItems: "center", gap: 4 },
+  // Positioned, for the look switch that floats over the map's corner.
+  map: {
+    position: "relative",
+    flexGrow: "1",
+    flexShrink: "1",
+    flexBasis: "auto",
+    minWidth: 0,
+    display: "flex",
+    flexDirection: "column",
+  },
   problem: { display: "flex", flexDirection: "column", alignItems: "center", gap: 12, maxWidth: 420 },
   status: { alignSelf: "stretch" },
   lost: { margin: 0, lineHeight: 1.5 },
@@ -252,19 +263,21 @@ export function TripView({
             <span {...stylex.props(mapPage.name)}>{file}</span>
           </div>
         )}
-        <LookSwitch />
-        <Button disabled={!editor.canUndo} title="撤销（⌘Z）" onClick={undo}>
-          <Icon name="undo" />
-          撤销
-        </Button>
-        <Button
-          disabled={!canExport || !park}
-          title={canExport ? "导出图片或 trip.json" : "还没有画完的路线"}
-          onClick={openExport}
-        >
-          <Icon name="share" />
-          导出
-        </Button>
+        {/* Exporting is what the page leads to: the bar's one filled button. Undo is mostly ⌘Z, and only an icon. */}
+        <div {...stylex.props(styles.actions)}>
+          <Button variant="ghost" disabled={!editor.canUndo} aria-label="撤销" title="撤销（⌘Z）" onClick={undo}>
+            <Icon name="undo" size={17} />
+          </Button>
+          <Button
+            variant="accent"
+            disabled={!canExport || !park}
+            title={canExport ? "导出图片或 trip.json" : "还没有画完的路线"}
+            onClick={openExport}
+          >
+            <Icon name="share" />
+            导出
+          </Button>
+        </div>
       </header>
       <div {...stylex.props(styles.body)}>
         {trip && park ? (
@@ -279,7 +292,9 @@ export function TripView({
                 handles={handles}
                 onDragHandle={onDragHandle}
                 onErase={editor.erasing ? editor.eraseAlong : undefined}
+                credit
               />
+              <LookSwitch />
             </div>
             <StepList editor={editor} />
           </>
@@ -287,10 +302,6 @@ export function TripView({
           <div {...stylex.props(mapPage.center)}>{waiting}</div>
         )}
       </div>
-      <footer {...stylex.props(mapPage.footer)}>
-        <span>{park ? `${park.name} · ${park.osmId} · OSM 数据 ${day(park.osmBase)}` : ""}</span>
-        <span>© OpenStreetMap contributors</span>
-      </footer>
       {leaveDialog}
     </div>
   );

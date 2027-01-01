@@ -22,7 +22,7 @@ type Trip = Exclude<TripEntry, { error: string }>;
 /** Room round the routes when the map opens on them. */
 const ROUTE_MARGIN_M = 300;
 
-/** The layout a map page shares: a toolbar, the map, an attribution footer. */
+/** The layout a map page shares: a toolbar over the map, which carries its own attribution. */
 export const mapPage = stylex.create({
   root: {
     height: "100%",
@@ -55,20 +55,6 @@ export const mapPage = stylex.create({
     justifyContent: "center",
     padding: 24,
   },
-  footer: {
-    display: "flex",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    gap: 8,
-    paddingBlock: 6,
-    paddingInline: 16,
-    fontSize: 12,
-    color: colors.muted,
-    backgroundColor: colors.bar,
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: colors.border,
-  },
 });
 
 const styles = stylex.create({
@@ -92,6 +78,16 @@ const styles = stylex.create({
     textOverflow: "ellipsis",
   },
   body: { flexGrow: "1", flexShrink: "1", flexBasis: 0, minHeight: 0, display: "flex" },
+  // Positioned, for the look switch that floats over the map's corner.
+  map: {
+    position: "relative",
+    flexGrow: "1",
+    flexShrink: "1",
+    flexBasis: "auto",
+    minWidth: 0,
+    display: "flex",
+    flexDirection: "column",
+  },
 });
 
 export function ParkMap({
@@ -186,7 +182,6 @@ export function ParkMap({
             <DownloadStatus download={dl} oneLine />
           </div>
         )}
-        <LookSwitch />
         <Button
           variant="ghost"
           disabled={!!dl && !dl.error}
@@ -198,14 +193,17 @@ export function ParkMap({
       </header>
       {park && !finding ? (
         <div {...stylex.props(styles.body)}>
-          <MapCanvas
-            park={park}
-            focus={focus}
-            credit
-            highlight={lit ?? undefined}
-            trace={trace ?? undefined}
-            dots={dots}
-          />
+          <div {...stylex.props(styles.map)}>
+            <MapCanvas
+              park={park}
+              focus={focus}
+              credit
+              highlight={lit ?? undefined}
+              trace={trace ?? undefined}
+              dots={dots}
+            />
+            <LookSwitch />
+          </div>
           <ParkInfo
             summary={summary}
             osmBase={current.osmBase}

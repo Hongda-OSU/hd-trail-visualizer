@@ -3,7 +3,7 @@
 // trip and its park into a folder for the travel site.
 import { useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { api, day, errorText } from "../api";
+import { api, errorText } from "../api";
 import { PNG_SCALE, exportSvg, pngBytes, rasterize, rgbaPixels } from "../exportPicture";
 import type { ExportPicture } from "../map/export";
 import type { Park, Trip } from "../map/types";
@@ -192,10 +192,6 @@ export function ExportView({
           </div>
         </aside>
       </div>
-      <footer {...stylex.props(mapPage.footer)}>
-        <span>{`${park.name} · ${park.osmId} · OSM 数据 ${day(park.osmBase)}`}</span>
-        <span>© OpenStreetMap contributors</span>
-      </footer>
     </div>
   );
 }
