@@ -162,47 +162,85 @@ async fn fetch(
     Ok(bytes.to_vec())
 }
 
+/// Whether two boxes are the same, but for what JSON rounds away.
+fn same_box(a: [f64; 4], b: [f64; 4]) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9)
+}
+
+fn save_info(dir: &Path, id: &str, ground: &Ground) -> Result<(), String> {
+    let bytes = serde_json::to_vec(ground).map_err(|e| e.to_string())?;
+    store::write_atomic(&info_path(dir, id)?, &bytes)
+        .map_err(|e| format!("保存地面图片的记录失败：{e}"))
+}
+
 /// Downloads both pictures of park `id`, whose boundary is `park_bbox`,
-/// into `dir`. A picture that cannot be had is left out, and an old one
-/// of it removed, as it may cover another box; outside the United States
-/// there are none to ask for.
+/// into `dir`; outside the United States there are none to ask for.
 pub async fn download_into(dir: &Path, id: &str, park_bbox: [f64; 4]) -> Result<Ground, String> {
     let bbox = park::expand(park_bbox, park::MARGIN_M);
+    if !covered(bbox) {
+        for kind in [Kind::Relief, Kind::Aerial] {
+            let _ = fs::remove_file(picture_path(dir, id, kind)?);
+        }
+        let ground = Ground {
+            bbox,
+            fetched_at: store::now_iso(),
+            relief: false,
+            aerial: false,
+        };
+        save_info(dir, id, &ground)?;
+        return Ok(ground);
+    }
+    let client = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| format!("网络请求失败：{e}"))?;
+    let size = size(bbox);
+    let relief = fetch(&client, Kind::Relief, bbox, size).await.ok();
+    let aerial = fetch(&client, Kind::Aerial, bbox, size).await.ok();
+    store_pictures(dir, id, bbox, [relief, aerial])
+}
+
+/// Stores what was fetched of park `id`'s pictures of `bbox` in `dir`:
+/// the relief, then the aerial photo. A picture that could not be had
+/// is left out, unless the park has an old one of the same box: that one
+/// stays, so downloading a park again while the service is slow does not
+/// cost it its pictures. An old picture of another box is removed.
+fn store_pictures(
+    dir: &Path,
+    id: &str,
+    bbox: [f64; 4],
+    fetched: [Option<Vec<u8>>; 2],
+) -> Result<Ground, String> {
+    let old = info_in(dir, id)
+        .ok()
+        .flatten()
+        .filter(|old| same_box(old.bbox, bbox));
     let mut ground = Ground {
         bbox,
         fetched_at: store::now_iso(),
         relief: false,
         aerial: false,
     };
-    if covered(bbox) {
-        let client = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .timeout(Duration::from_secs(120))
-            .build()
-            .map_err(|e| e.to_string())?;
-        let size = size(bbox);
-        for kind in [Kind::Relief, Kind::Aerial] {
-            let path = picture_path(dir, id, kind)?;
-            let got = match fetch(&client, kind, bbox, size).await {
-                Ok(bytes) => store::write_atomic(&path, &bytes).is_ok(),
-                Err(_) => false,
-            };
-            if !got {
-                let _ = fs::remove_file(&path);
-            }
-            match kind {
-                Kind::Relief => ground.relief = got,
-                Kind::Aerial => ground.aerial = got,
-            }
+    let mut any_new = false;
+    for (kind, bytes) in [Kind::Relief, Kind::Aerial].into_iter().zip(fetched) {
+        let path = picture_path(dir, id, kind)?;
+        let got = bytes.is_some_and(|bytes| store::write_atomic(&path, &bytes).is_ok());
+        any_new |= got;
+        let has = got || (old.is_some() && path.is_file());
+        if !has {
+            let _ = fs::remove_file(&path);
         }
-    } else {
-        for kind in [Kind::Relief, Kind::Aerial] {
-            let _ = fs::remove_file(picture_path(dir, id, kind)?);
+        match kind {
+            Kind::Relief => ground.relief = has,
+            Kind::Aerial => ground.aerial = has,
         }
     }
-    let bytes = serde_json::to_vec(&ground).map_err(|e| e.to_string())?;
-    store::write_atomic(&info_path(dir, id)?, &bytes)
-        .map_err(|e| format!("保存地面图片的记录失败：{e}"))?;
+    // Nothing new: the pictures are as old as they were.
+    if let (false, Some(old)) = (any_new, old) {
+        ground.fetched_at = old.fetched_at;
+    }
+    save_info(dir, id, &ground)?;
     Ok(ground)
 }
 
@@ -288,6 +326,64 @@ mod tests {
         store::write_atomic(&picture_path(&dir, "way-1", Kind::Relief).unwrap(), b"jpeg").unwrap();
         let got = info_in(&dir, "way-1").unwrap().unwrap();
         assert!(got.relief && !got.aerial);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A folder holding park `way-1`'s two pictures of `bbox`, fetched in 2026.
+    fn with_old_pictures(name: &str, bbox: [f64; 4]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hdtv-ground-{name}-{}", std::process::id()));
+        let ground = Ground {
+            bbox,
+            fetched_at: "2026-12-31T00:00:00Z".into(),
+            relief: true,
+            aerial: true,
+        };
+        store::write_atomic(
+            &info_path(&dir, "way-1").unwrap(),
+            &serde_json::to_vec(&ground).unwrap(),
+        )
+        .unwrap();
+        for kind in [Kind::Relief, Kind::Aerial] {
+            store::write_atomic(&picture_path(&dir, "way-1", kind).unwrap(), b"old").unwrap();
+        }
+        dir
+    }
+
+    fn picture_in(dir: &Path, kind: Kind) -> Option<Vec<u8>> {
+        fs::read(picture_path(dir, "way-1", kind).unwrap()).ok()
+    }
+
+    #[test]
+    fn a_failed_fetch_keeps_the_old_pictures_of_the_same_box() {
+        let dir = with_old_pictures("keep", BROWN_COUNTY);
+        let ground = store_pictures(&dir, "way-1", BROWN_COUNTY, [None, None]).unwrap();
+        assert!(ground.relief && ground.aerial);
+        assert_eq!(ground.fetched_at, "2026-12-31T00:00:00Z");
+        assert_eq!(picture_in(&dir, Kind::Relief).unwrap(), b"old");
+        assert_eq!(picture_in(&dir, Kind::Aerial).unwrap(), b"old");
+        assert_eq!(info_in(&dir, "way-1").unwrap().unwrap(), ground);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_fetch_removes_old_pictures_of_another_box() {
+        let dir = with_old_pictures("other", [-86.3, 39.0, -86.1, 39.3]);
+        let ground = store_pictures(&dir, "way-1", BROWN_COUNTY, [None, None]).unwrap();
+        assert!(!ground.relief && !ground.aerial);
+        assert_eq!(picture_in(&dir, Kind::Relief), None);
+        assert_eq!(picture_in(&dir, Kind::Aerial), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_picture_takes_the_old_ones_place() {
+        let dir = with_old_pictures("new", BROWN_COUNTY);
+        let fetched = [Some(b"new".to_vec()), None];
+        let ground = store_pictures(&dir, "way-1", BROWN_COUNTY, fetched).unwrap();
+        assert!(ground.relief && ground.aerial);
+        assert_ne!(ground.fetched_at, "2026-12-31T00:00:00Z");
+        assert_eq!(picture_in(&dir, Kind::Relief).unwrap(), b"new");
+        assert_eq!(picture_in(&dir, Kind::Aerial).unwrap(), b"old");
         fs::remove_dir_all(&dir).unwrap();
     }
 

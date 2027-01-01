@@ -1,7 +1,8 @@
 // Rubbing out part of a walk's line with the eraser. What is rubbed out
 // goes, and the line joins up again along trails, without the
-// out-and-back a join leaves where a side path was rubbed out. A placed
-// walk loses the points rubbed out instead, and is routed again. Pure
+// out-and-back a join leaves where a small side path was rubbed out; a
+// long way out and back only turns round sooner. A placed walk loses
+// the points rubbed out instead, and is routed again. Pure
 // functions over immutable steps, as in tripEdit; the editor asks Rust
 // for the joins.
 import { haversine } from "./map/geometry";
@@ -29,6 +30,12 @@ const RETRACE_M = 0.1;
 const RETRACE_STEP_M = 0.5;
 /** Points of a line this close are one point. */
 const SAME_M = 0.01;
+/**
+ * A side path goes whole when what is left of it is no more than this
+ * many times as long as what was rubbed off its end: a click on a small
+ * one takes all of it, and a long one only turns round sooner.
+ */
+const STUB_RATIO = 3;
 
 /** A walk with a line, not waiting for a route. */
 export function canErase(s: EditStep): boolean {
@@ -145,17 +152,37 @@ export function planErase(s: EditStep, track: LngLat[], radiusM: number): Erasur
   return { cuts, joins };
 }
 
-/** A point of a line being put together: whether the line from it to the next point is free, and whether it came from a join. */
+/**
+ * What an out-and-back that turns back at an end of a join, or of a
+ * stroke traced again, may take with it, in metres each way.
+ */
+export interface Turn {
+  /** The join's or stroke's own length: this far, one of the two ways is new. */
+  added: number;
+  /** As much again of the walk's own line on both ways: what is left of a small side path. */
+  stub: number;
+}
+
+/**
+ * A point of a line being put together: whether the line from it to the
+ * next point is free, and, at an end of a join or stroke, what turning
+ * back there may take.
+ */
 export interface Node {
   p: LngLat;
   free: boolean;
-  joined: boolean;
+  turn: Turn | null;
 }
 
-/** `path` as nodes, with the free lines of `freeRanges`. */
-export function nodesOf(path: LngLat[], freeRanges: [number, number][] = [], joined = false): Node[] {
+/** The length of `path` in metres. */
+export function lengthOf(path: LngLat[]): number {
+  return path.length ? distances(path)[path.length - 1] : 0;
+}
+
+/** `path` as nodes, with the free lines of `freeRanges`; a join's or stroke's two ends carry `turn`. */
+export function nodesOf(path: LngLat[], freeRanges: [number, number][] = [], turn: Turn | null = null): Node[] {
   const free = path.map((_, i) => freeRanges.some(([a, b]) => a <= i && i < b));
-  return path.map((p, i) => ({ p, free: free[i], joined }));
+  return path.map((p, i) => ({ p, free: free[i], turn: i === 0 || i === path.length - 1 ? turn : null }));
 }
 
 /** The part of the line through `nodes` from `from` to `to` metres along it. */
@@ -168,9 +195,9 @@ export function slice(nodes: Node[], along: number[], from: number, to: number):
     return i;
   };
   const [i, j] = [seg(from), seg(to)];
-  const out: Node[] = [{ p: pointAt(path, along, from), free: nodes[i].free, joined: false }];
+  const out: Node[] = [{ p: pointAt(path, along, from), free: nodes[i].free, turn: null }];
   for (let k = i + 1; k <= j; k++) out.push({ ...nodes[k] });
-  out.push({ p: pointAt(path, along, to), free: false, joined: false });
+  out.push({ p: pointAt(path, along, to), free: false, turn: null });
   return dedupe(out);
 }
 
@@ -180,7 +207,7 @@ export function dedupe(nodes: Node[]): Node[] {
   for (const n of nodes) {
     const prev = out[out.length - 1];
     if (prev && haversine(prev.p, n.p) < SAME_M) {
-      prev.joined ||= n.joined;
+      prev.turn ||= n.turn;
       prev.free = n.free;
     } else out.push({ ...n });
   }
@@ -192,7 +219,7 @@ export function join(line: Node[], next: Node[]) {
   const end = line[line.length - 1];
   if (!end) return void line.push(...next);
   if (haversine(end.p, next[0].p) <= MEET_M) {
-    end.joined ||= next[0].joined;
+    end.turn ||= next[0].turn;
     end.free = next[0].free;
     line.push(...next.slice(1));
   } else {
@@ -221,25 +248,32 @@ function retraceAround(path: LngLat[], along: number[], m: number): number {
 }
 
 /**
- * Cuts out the out-and-backs that turn back at points from a join: where
- * a side path was rubbed out short of where it leaves the line, the
- * join goes in and comes back out the way the line left.
+ * Cuts out the out-and-backs that turn back at an end of a join or
+ * stroke. One no longer than the join has it for one of its two ways:
+ * the join comes back the way the line left. A longer one is the
+ * walk's own beyond that, what is left of a side path rubbed out short
+ * of where it leaves the line: it goes too if it is small, and
+ * otherwise only the join's part goes, so the walk turns round sooner.
+ * A way out and back that runs to an end of the line is no side path.
  */
 export function dropRetraces(nodes: Node[]): Node[] {
   for (;;) {
     const path = nodes.map((n) => n.p);
     const along = distances(path);
+    const total = along[along.length - 1];
     let best = { d: 0, m: 0 };
     nodes.forEach((n, i) => {
-      if (!n.joined) return;
-      const d = retraceAround(path, along, along[i]);
-      if (d > best.d) best = { d, m: along[i] };
+      if (!n.turn) return;
+      const m = along[i];
+      const all = retraceAround(path, along, m);
+      const own = all - n.turn.added;
+      const sidePath = own <= n.turn.stub && all < Math.min(m, total - m) - SAME_M;
+      const d = own <= SAME_M || sidePath ? all : n.turn.added;
+      if (d > best.d) best = { d, m };
     });
     if (best.d < RETRACE_STEP_M) return nodes;
     const before = slice(nodes, along, 0, best.m - best.d);
-    const after = slice(nodes, along, best.m + best.d, along[along.length - 1]);
-    before[before.length - 1].joined = true;
-    join(before, after);
+    join(before, slice(nodes, along, best.m + best.d, total));
     nodes = dedupe(before);
   }
 }
@@ -271,6 +305,8 @@ export function eraseLine(
     }
     if (from < total) kept.push([from, total]);
     if (!kept.length) return s;
+    // The cuts with line on both sides, one to a join.
+    const inner = erasure.cuts.filter(([a, b]) => a > 0 && b < total);
 
     let line: Node[] = [];
     kept.forEach(([a, b], i) => {
@@ -278,13 +314,19 @@ export function eraseLine(
         const [start, end] = erasure.joins[i - 1];
         const r = routes[i - 1];
         const straight = haversine(start, end);
-        const joint =
-          r && r.path.length >= 2 && r.meters <= JOIN_DETOUR * straight + JOIN_SLACK_M
-            ? nodesOf(r.path, r.freeRanges, true)
-            : [
-                { p: start, free: true, joined: true },
-                { p: end, free: false, joined: true },
-              ];
+        const trails = r && r.path.length >= 2 && r.meters <= JOIN_DETOUR * straight + JOIN_SLACK_M ? r : null;
+        // Off the end of a side path, half of the cut was rubbed off each way.
+        const [cutFrom, cutTo] = inner[i - 1];
+        const turn: Turn = {
+          added: trails ? lengthOf(trails.path) : straight,
+          stub: (STUB_RATIO * (cutTo - cutFrom)) / 2,
+        };
+        const joint = trails
+          ? nodesOf(trails.path, trails.freeRanges, turn)
+          : [
+              { p: start, free: true, turn },
+              { p: end, free: false, turn },
+            ];
         join(line, joint);
       }
       join(line, slice(nodes, along, a, b));

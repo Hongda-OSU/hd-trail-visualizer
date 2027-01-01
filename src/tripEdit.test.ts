@@ -58,6 +58,16 @@ describe("addStep", () => {
   });
 });
 
+describe("addStep after a traced or imported walk", () => {
+  it("starts where the walk's line ends, which rubbing out may have moved from its last point", () => {
+    const waiting = addGpx([], 1, [A, B]);
+    // Still waiting for its line: the last point of the track.
+    expect(addStep(waiting, "walk", 2)[1].points).toEqual([B]);
+    const routed = applyRoute(waiting, 1, waiting[0].points, { path: [A, C], meters: 2700, freeRanges: [] });
+    expect(addStep(routed, "drive", 2)[1].points).toEqual([C]);
+  });
+});
+
 describe("addPoint", () => {
   it("makes a walk wait for a route and keeps its old line meanwhile", () => {
     const steps = addPoint(routedWalk(1), 1, C, 10);

@@ -111,6 +111,55 @@ describe("redrawLine", () => {
     expect(out.meters).toBe(1171);
   });
 
+  it("adds a way out and back where the stroke leaves and comes back at one place", () => {
+    const s = walk("trace", EAST, EAST);
+    const plan = planRedraw(s, [at(500, 3), at(500, 80), at(500, 3)], 10)!;
+    expect(plan.to).toBe(plan.from);
+    const snapped = routed([at(500, 0), at(500, 80), at(500, 0)]);
+    const out = redrawLine([s], 1, s.path, plan, snapped)[0];
+    expect(xy(out.path).slice(4, 9)).toEqual([
+      [400, 0],
+      [500, 0],
+      [500, 80],
+      [500, 0],
+      [600, 0],
+    ]);
+    expect(out.meters).toBe(1160);
+  });
+
+  it("keeps a way out and back traced as part of the stroke", () => {
+    const s = walk("trace", EAST, EAST);
+    const drawn = [at(300, 4), at(300, 40), at(500, 40), at(500, 120), at(500, 40), at(700, 40), at(700, 4)];
+    const plan = planRedraw(s, drawn, 10)!;
+    const snapped = routed([at(300, 0), at(300, 40), at(500, 40), at(500, 120), at(500, 40), at(700, 40), at(700, 0)]);
+    const out = redrawLine([s], 1, s.path, plan, snapped)[0];
+    expect(xy(out.path).slice(3, 10)).toEqual([
+      [300, 0],
+      [300, 40],
+      [500, 40],
+      [500, 120],
+      [500, 40],
+      [700, 40],
+      [700, 0],
+    ]);
+    expect(out.meters).toBe(1240);
+  });
+
+  it("drops the way back along the line that the stroke starts with", () => {
+    const s = walk("trace", EAST, EAST);
+    const plan = planRedraw(s, BULGE, 10)!;
+    const snapped = routed([at(300, 0), at(250, 0), at(250, 40), at(700, 40), at(700, 0)]);
+    const out = redrawLine([s], 1, s.path, plan, snapped)[0];
+    expect(xy(out.path).slice(2, 7)).toEqual([
+      [200, 0],
+      [250, 0],
+      [250, 40],
+      [700, 40],
+      [700, 0],
+    ]);
+    expect(out.meters).toBe(1080);
+  });
+
   it("keeps the free lines of both the line and the stroke", () => {
     const s = walk("gpx", EAST, EAST, { freeRanges: [[8, 9]] });
     const plan = planRedraw(s, BULGE, 10)!;

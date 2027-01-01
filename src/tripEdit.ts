@@ -107,10 +107,19 @@ export function complete(s: EditStep): boolean {
   return s.points.length >= 2 && drawable(s) && !needsRoute(s);
 }
 
+/**
+ * Where step `s` ends: a traced or imported walk at the end of its
+ * line, which may have been rubbed out or traced again since its points
+ * were drawn; any other step at its last point.
+ */
+function endOf(s: EditStep): LngLat | undefined {
+  return s.input !== "points" && drawable(s) && !needsRoute(s) ? last(s.path) : last(s.points);
+}
+
 /** A new last step that starts where the step before it ends. */
 export function addStep(steps: EditStep[], mode: Mode, key: number): EditStep[] {
   const prev = last(steps);
-  const end = prev && last(prev.points);
+  const end = prev && endOf(prev);
   const points = end ? [end] : [];
   return [...steps, { mode, input: "points", points, path: [], meters: 0, key, snapM: 0 }];
 }

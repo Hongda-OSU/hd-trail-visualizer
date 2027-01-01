@@ -1,11 +1,23 @@
 // Tracing part of a walk's line again, zoomed in: a stroke that leaves
 // the line and comes back to it takes the place of the line between,
-// or adds a loop where it leaves and comes back at the same place. Pure
+// or adds a loop, or a way out and back, where it leaves and comes back
+// at the same place. Pure
 // functions over immutable steps, as in tripEdit; the editor asks Rust
 // to snap the stroke.
 import type { LngLat } from "./map/types";
 import type { EditStep, Routed } from "./tripEdit";
-import { canErase, dedupe, dropRetraces, join, nodesOf, pointAt, slice, withLine, type Node } from "./tripErase";
+import {
+  canErase,
+  dedupe,
+  dropRetraces,
+  join,
+  lengthOf,
+  nodesOf,
+  pointAt,
+  slice,
+  withLine,
+  type Node,
+} from "./tripErase";
 import { distances, flatAt, onSegment, type Flat } from "./tripSplit";
 
 /** A traced or imported walk with a line, not waiting for a route; a placed walk's points are dragged instead. */
@@ -72,8 +84,11 @@ export function planRedraw(s: EditStep, drawn: LngLat[], reachM: number): Redraw
 /**
  * Puts `snapped`, the stroke of `redraw` snapped onto trails, in place
  * of the line between where it leaves and comes back, on walk `key`
- * whose line was `path` when it was planned. Nothing changes if the line
- * has changed since. The walk's points stay as they were drawn.
+ * whose line was `path` when it was planned. Where the stroke's ends run
+ * back along the line they meet, that way there and back goes; a way
+ * out and back within the stroke was traced, and stays. Nothing changes
+ * if the line has changed since. The walk's points stay as they were
+ * drawn.
  */
 export function redrawLine(
   steps: EditStep[],
@@ -88,7 +103,7 @@ export function redrawLine(
     const along = distances(path);
     const line: Node[] = [];
     join(line, slice(nodes, along, 0, redraw.from));
-    join(line, nodesOf(snapped.path, snapped.freeRanges, true));
+    join(line, nodesOf(snapped.path, snapped.freeRanges, { added: lengthOf(snapped.path), stub: 0 }));
     join(line, slice(nodes, along, redraw.to, along[along.length - 1]));
     const out = dropRetraces(dedupe(line));
     return out.length < 2 ? s : withLine(s, out);

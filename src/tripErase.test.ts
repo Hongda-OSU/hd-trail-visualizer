@@ -119,6 +119,31 @@ describe("eraseLine", () => {
     expect(out.meters).toBe(1000);
   });
 
+  it("keeps what is left of a long side path, which then turns round sooner", () => {
+    const spur = [at(0, 0), at(500, 0), at(500, 500), at(500, 0), at(1000, 0)];
+    const out = rub(walk("trace", spur, spur), [at(500, 500)], (a, b) => routed([a, b]));
+    const line = xy(out.path);
+    expect(line).toHaveLength(5);
+    expect(line[2][0]).toBe(500);
+    expect(line[2][1]).toBeGreaterThan(485);
+    expect(line[2][1]).toBeLessThan(495);
+    expect(out.meters).toBeGreaterThan(1970);
+  });
+
+  it("only turns a walk that is all out and back round sooner", () => {
+    // Back to where it started, and back to 6 m short of there.
+    for (const back of [0, 6]) {
+      const line = [at(0, 0), at(1000, 0), at(back, 0)];
+      const out = rub(walk("gpx", line, line), [at(1000, 0)], (a, b) => routed([a, b]));
+      const far = Math.max(...xy(out.path).map(([x]) => x));
+      expect(far).toBeGreaterThan(985);
+      expect(far).toBeLessThan(995);
+      expect(xy(out.path)[0]).toEqual([0, 0]);
+      expect(xy(out.path)[out.path.length - 1]).toEqual([back, 0]);
+      expect(out.meters).toBeGreaterThan(1960);
+    }
+  });
+
   it("drops the way back along the line that a join starts with", () => {
     // A road from 400 to 600 m rubbed out: the join leaves the end
     // before the cut back along it to the junction at 400 m, then takes
