@@ -42,22 +42,8 @@ export const ui = stylex.create({
   },
   // The control whose menu or calendar is out.
   controlOpen: { borderColor: colors.accentText },
-  textInput: {
-    minWidth: 0,
-    minHeight: 36,
-    paddingInline: 12,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
-    borderRadius: 8,
-    backgroundColor: colors.surface,
-    outline: {
-      default: "none",
-      ":focus": `2px solid ${colors.accentText}`,
-    },
-  },
   dialogBody: { display: "flex", flexDirection: "column", gap: 14 },
-  dialogTitle: { margin: 0, fontSize: 17, fontWeight: 700 },
+  dialogTitle: { margin: 0, fontSize: 15, fontWeight: 600 },
   dialogActions: { display: "flex", justifyContent: "flex-end", gap: 8, paddingTop: 4 },
   card: {
     borderWidth: 1,

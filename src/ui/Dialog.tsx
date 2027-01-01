@@ -10,6 +10,8 @@ const styles = stylex.create({
     width: 380,
     maxWidth: "calc(100vw - 48px)",
     padding: 20,
+    // A menu that opens in the dialog may reach past its edge.
+    overflow: "visible",
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: colors.border,

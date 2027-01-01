@@ -500,6 +500,7 @@ export function Home({
       {creating && (
         <NewTrip
           parks={parks.parks}
+          trips={trips}
           onCreated={(created) => {
             recent.add(created.trip.id);
             onOpenTrip(created.file);
