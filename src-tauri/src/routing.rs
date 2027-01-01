@@ -22,6 +22,21 @@ struct Way {
     meters: f64,
     /// How many of its metres are road (see `Segment::road`).
     road_m: f64,
+    /// Its longest stretch of road in a row, in metres.
+    road_run_m: f64,
+}
+
+/// One way a search has found to a node.
+#[derive(Clone, Copy)]
+struct Reached {
+    node: usize,
+    cost: f64,
+    /// How many metres of road in a row it ends with, when the search limits that.
+    road_run: f64,
+    /// The way it goes on from, then the segment taken and the share of it.
+    by: Option<(usize, usize, f64)>,
+    /// Another way to the node is no worse in cost or in road.
+    beaten: bool,
 }
 
 const EARTH_RADIUS_M: f64 = 6_371_000.0;
@@ -249,9 +264,7 @@ impl Graph {
         let mut last: Option<Snap> = None;
         for &p in points {
             let snap = self.snap(p, snap_m);
-            let way = last
-                .zip(snap)
-                .and_then(|(from, to)| self.paths_from(from, &[to], f64::INFINITY).pop().flatten());
+            let way = last.zip(snap).and_then(|(from, to)| self.join(from, to));
             match way {
                 Some(way) => out.extend(&way.path, way.meters, false),
                 None => out.jump(snap.map_or(p, |s| s.at)),
@@ -261,10 +274,34 @@ impl Graph {
         out.finish()
     }
 
+    /// The way along trails between two placed points: the cheapest of
+    /// all, unless it takes more road in a row than may be borrowed.
+    /// Then the cheapest way that keeps off that road counts, if it is
+    /// no detour: at most `DETOUR` times the straight line. Someone who
+    /// went by the road did not walk a trail many times as long, and a
+    /// free line says as much.
+    fn join(&self, from: Snap, to: Snap) -> Option<Way> {
+        let cheapest = self.cheapest_ways(from, &[to]).pop().flatten()?;
+        if cheapest.road_run_m <= MAX_ROAD_RUN_M {
+            return Some(cheapest);
+        }
+        self.paths_from(from, &[to], f64::INFINITY, MAX_ROAD_RUN_M)
+            .pop()
+            .flatten()
+            .filter(|way| way.meters <= DETOUR * haversine(from.at, to.at))
+    }
+
+    /// The cheapest way from `from` to each of `targets`, however much
+    /// road it takes.
+    fn cheapest_ways(&self, from: Snap, targets: &[Snap]) -> Vec<Option<Way>> {
+        self.paths_from(from, targets, f64::INFINITY, f64::INFINITY)
+    }
+
     /// The way along trails from `from` to each of `to`, and its length
     /// in metres, each point snapped onto the network within `snap_m`
-    /// metres: `None` for a point with no trail that near, or one the
-    /// trails do not join to `from`.
+    /// metres: `None` for a point with no trail that near, one the
+    /// trails do not join to `from`, or one whose cheapest way takes
+    /// more than `MAX_ROAD_RUN_M` of road in a row.
     pub fn ways_from(
         &self,
         from: Coord,
@@ -276,11 +313,12 @@ impl Graph {
         };
         let snaps: Vec<Option<Snap>> = to.iter().map(|&p| self.snap(p, snap_m)).collect();
         let targets: Vec<Snap> = snaps.iter().flatten().copied().collect();
-        let mut ways = self.paths_from(start, &targets, f64::INFINITY).into_iter();
+        let mut ways = self.cheapest_ways(start, &targets).into_iter();
         snaps
             .iter()
             .map(|s| {
                 s.and_then(|_| ways.next().flatten())
+                    .filter(|w| w.road_run_m <= MAX_ROAD_RUN_M)
                     .map(|w| (w.path, w.meters))
             })
             .collect()
@@ -383,7 +421,7 @@ impl Graph {
                 let limit = |to: &Snap| DETOUR * haversine(from.at, to.at) + 2.0 * snap_m;
                 let max_m = targets.iter().map(limit).fold(0.0, f64::max);
                 for (k, way) in self
-                    .paths_from(from, &targets, max_m)
+                    .paths_from(from, &targets, max_m, MAX_ROAD_RUN_M)
                     .into_iter()
                     .enumerate()
                 {
@@ -402,6 +440,7 @@ impl Graph {
                                 path: vec![from.at, to.at],
                                 meters: straight,
                                 road_m: 0.0,
+                                road_run_m: 0.0,
                             },
                         ),
                         None => continue,
@@ -517,10 +556,16 @@ impl Graph {
     }
 
     /// The cheapest ways along the network from `from` to each of
-    /// `targets`, with their lengths: `None` for a target that is not
-    /// connected, is more than `max_m` away or needs more than
-    /// `MAX_ROAD_RUN_M` of road in a row.
-    fn paths_from(&self, from: Snap, targets: &[Snap], max_m: f64) -> Vec<Option<Way>> {
+    /// `targets` that never take more than `max_road_m` of road in a
+    /// row, with their lengths: `None` for a target no such way
+    /// reaches, or whose way is more than `max_m` long.
+    fn paths_from(
+        &self,
+        from: Snap,
+        targets: &[Snap],
+        max_m: f64,
+        max_road_m: f64,
+    ) -> Vec<Option<Way>> {
         // Extra nodes stand for the snapped points: `src` links to the
         // ends of its segment, and the ends of target `k`'s segment link
         // to node `n + 1 + k`. An edge is `(to, segment, share of it)`.
@@ -551,81 +596,133 @@ impl Graph {
         // A way of at most `max_m` metres costs at most this much, so a
         // traced line only searches near its samples.
         let max_cost = max_m * ROAD_FACTOR;
-        let mut best: HashMap<usize, f64> = HashMap::from([(src, 0.0)]);
-        let mut prev: HashMap<usize, (usize, usize, f64)> = HashMap::new();
-        let mut heap = BinaryHeap::new();
+        // Dijkstra over ways, not nodes: a node keeps every way to it
+        // that no other beats in both cost and road in a row, since the
+        // cheapest may arrive with too much road behind it to go on
+        // along one. With no road in reach, or no limit on it, that is
+        // one way a node.
+        let limited = max_road_m.is_finite();
+        let mut ways = vec![Reached {
+            node: src,
+            cost: 0.0,
+            road_run: 0.0,
+            by: None,
+            beaten: false,
+        }];
+        let mut at: HashMap<usize, Vec<usize>> = HashMap::from([(src, vec![0])]);
+        let mut found: Vec<Option<usize>> = vec![None; targets.len()];
         let mut left = targets.len();
+        let mut heap = BinaryHeap::new();
         // Costs are never negative, so their bits sort like the numbers.
-        heap.push(Reverse((0f64.to_bits(), src)));
-        while let Some(Reverse((bits, u))) = heap.pop() {
-            let cost = f64::from_bits(bits);
+        heap.push(Reverse((0f64.to_bits(), 0)));
+        while let Some(Reverse((_, i))) = heap.pop() {
+            let Reached {
+                node: u,
+                cost,
+                road_run,
+                beaten,
+                ..
+            } = ways[i];
             if cost > max_cost {
                 break;
             }
-            if cost > best[&u] {
+            if beaten {
                 continue;
             }
             if u > n {
-                left -= 1;
-                if left == 0 {
-                    break;
+                // The first way out of the heap to a target is its cheapest.
+                let k = u - n - 1;
+                if found[k].is_none() {
+                    found[k] = Some(i);
+                    left -= 1;
+                    if left == 0 {
+                        break;
+                    }
                 }
                 continue;
             }
             for (v, s, share) in edges(u) {
-                let next = cost + self.segments[s].cost * share;
-                if best.get(&v).is_none_or(|&b| next < b) {
-                    best.insert(v, next);
-                    prev.insert(v, (u, s, share));
-                    heap.push(Reverse((next.to_bits(), v)));
+                let seg = &self.segments[s];
+                let run = if limited && seg.road {
+                    road_run + seg.meters * share
+                } else {
+                    0.0
+                };
+                if run > max_road_m {
+                    continue;
                 }
+                let next = cost + seg.cost * share;
+                let there = at.entry(v).or_default();
+                if there
+                    .iter()
+                    .any(|&j| ways[j].cost <= next && ways[j].road_run <= run)
+                {
+                    continue;
+                }
+                there.retain(|&j| {
+                    let worse = next <= ways[j].cost && run <= ways[j].road_run;
+                    ways[j].beaten |= worse;
+                    !worse
+                });
+                there.push(ways.len());
+                heap.push(Reverse((next.to_bits(), ways.len())));
+                ways.push(Reached {
+                    node: v,
+                    cost: next,
+                    road_run: run,
+                    by: Some((i, s, share)),
+                    beaten: false,
+                });
             }
         }
         targets
             .iter()
-            .enumerate()
-            .map(|(k, to)| self.way_to(n + 1 + k, &prev, from.at, to.at, max_m))
+            .zip(found)
+            .map(|(to, i)| self.way_to(&ways, i?, from.at, to.at, max_m))
             .collect()
     }
 
-    /// The way Dijkstra found to node `dst`, from `from` to `to`.
+    /// The way the search found that ends with `ways[last]`, from `from`
+    /// to `to`.
     fn way_to(
         &self,
-        dst: usize,
-        prev: &HashMap<usize, (usize, usize, f64)>,
+        ways: &[Reached],
+        last: usize,
         from: Coord,
         to: Coord,
         max_m: f64,
     ) -> Option<Way> {
-        prev.get(&dst)?;
         let mut steps = vec![];
-        let mut v = dst;
-        while let Some(&(u, s, share)) = prev.get(&v) {
-            steps.push((v, s, share));
-            v = u;
+        let mut i = last;
+        while let Some((before, s, share)) = ways[i].by {
+            steps.push((ways[i].node, s, share));
+            i = before;
         }
         steps.reverse();
-        let (mut meters, mut road_m, mut road_run) = (0.0, 0.0, 0.0);
+        let (mut meters, mut road_m, mut run, mut road_run_m) = (0.0, 0.0, 0.0, 0.0f64);
         let mut path = vec![from];
-        for (v, s, share) in steps {
+        for (k, &(v, s, share)) in steps.iter().enumerate() {
             let seg = &self.segments[s];
             let m = seg.meters * share;
             if seg.road {
                 road_m += m;
-                road_run += m;
+                run += m;
+                road_run_m = road_run_m.max(run);
             } else {
-                road_run = 0.0;
-            }
-            if road_run > MAX_ROAD_RUN_M {
-                return None;
+                run = 0.0;
             }
             meters += m;
-            path.push(if v == dst { to } else { self.nodes[v] });
+            path.push(if k + 1 == steps.len() {
+                to
+            } else {
+                self.nodes[v]
+            });
         }
         (meters <= max_m).then_some(Way {
             path,
             meters,
             road_m,
+            road_run_m,
         })
     }
 
@@ -1033,6 +1130,62 @@ mod tests {
 
         let long = trails(300.0).route(&[at(0.0, 0.0), at(500.0, 0.0)], 25.0);
         assert_eq!(long.free_ranges, vec![[0, 1]]);
+    }
+
+    #[test]
+    fn goes_round_by_trail_where_the_road_is_too_long() {
+        // 210 m of road straight on, or a path round it of `round`
+        // metres. The road is the cheaper way and too long to borrow.
+        let by = |up: f64| {
+            graph(
+                vec![
+                    way(1, "path", &[(1, 0.0, 0.0), (2, 100.0, 0.0)]),
+                    way(2, "service", &[(2, 100.0, 0.0), (3, 310.0, 0.0)]),
+                    way(3, "path", &[(3, 310.0, 0.0), (4, 410.0, 0.0)]),
+                    way(
+                        4,
+                        "path",
+                        &[
+                            (2, 100.0, 0.0),
+                            (5, 100.0, up),
+                            (6, 310.0, up),
+                            (3, 310.0, 0.0),
+                        ],
+                    ),
+                ],
+                &[],
+            )
+            .route(&[at(0.0, 0.0), at(410.0, 0.0)], 25.0)
+        };
+        // 850 m round: 1050 m in all, within three times the 410 m straight.
+        let near = by(320.0);
+        assert!(near.free_ranges.is_empty());
+        assert!((near.meters - 1050.0).abs() < 2.0, "{}", near.meters);
+        // 1410 m round: 1610 m in all is a detour, so a free line as before.
+        let far = by(600.0);
+        assert_eq!(far.free_ranges, vec![[0, 1]]);
+    }
+
+    #[test]
+    fn reaches_a_road_by_trail_to_keep_its_run_short() {
+        // 150 m of road to a junction, then 100 m more to the end: 250 m
+        // in a row. A path to the junction costs more than the road to
+        // it, and leaves only the last 100 m on the road.
+        let g = graph(
+            vec![
+                way(1, "service", &[(1, 0.0, 0.0), (2, 150.0, 0.0)]),
+                way(2, "service", &[(2, 150.0, 0.0), (3, 250.0, 0.0)]),
+                way(
+                    3,
+                    "path",
+                    &[(1, 0.0, 0.0), (4, 75.0, 300.0), (2, 150.0, 0.0)],
+                ),
+            ],
+            &[],
+        );
+        let r = g.route(&[at(0.0, 0.0), at(250.0, 0.0)], 25.0);
+        assert!(r.free_ranges.is_empty());
+        assert!((r.meters - 718.5).abs() < 2.0, "{}", r.meters);
     }
 
     #[test]
