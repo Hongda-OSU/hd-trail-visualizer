@@ -60,7 +60,7 @@ const styles = stylex.create({
   // A route is not a button: its row stays as it is under the pointer,
   // which turns into a hand (the user's choice) as the route lights up.
   route: { color: colors.text, backgroundColor: "transparent", cursor: "pointer" },
-  // A route's number in a thin ring, as the map writes "Trail 8"; a dot without one.
+  // A route's number in a thin ring, as the map writes "Trail 8"; a question mark without one.
   number: {
     flexGrow: 0,
     flexShrink: 0,
@@ -77,8 +77,6 @@ const styles = stylex.create({
     fontWeight: 600,
     fontVariantNumeric: "tabular-nums",
   },
-  // In place of a number, so the ring does not look like one went missing.
-  noNumber: { width: 4, height: 4, borderRadius: "50%", backgroundColor: "currentColor" },
   // The route under the pointer: its ring fills with the walk colour, as its line does on the map.
   numberLit: { borderColor: colors.accent, backgroundColor: colors.accent, color: colors.onAccent },
   name: {
@@ -196,7 +194,7 @@ export function ParkInfo({
                   {...stylex.props(styles.row, styles.route)}
                 >
                   <span aria-hidden="true" {...stylex.props(styles.number, lit === i && styles.numberLit)}>
-                    {r.number ?? <span {...stylex.props(styles.noNumber)} />}
+                    {r.number ?? "?"}
                   </span>
                   <span {...stylex.props(styles.name)}>{r.name ?? r.label}</span>
                   <span {...stylex.props(styles.quiet, styles.quietRoute)}>{km(r.meters)}</span>
