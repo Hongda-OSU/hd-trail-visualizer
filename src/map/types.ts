@@ -77,6 +77,22 @@ export interface Pin {
   note: string;
 }
 
+/** A photo stuck on the map as a stamp. */
+export interface Photo {
+  id: string;
+  /** Its copy's name in the trip's photo folder. */
+  file: string;
+  /** The copy's size in pixels. */
+  width: number;
+  height: number;
+  /** Where it was taken. */
+  lngLat: LngLat;
+  /** Where the stamp was dragged to; none leaves placing it to the map. */
+  stampAt?: LngLat;
+  /** A few words written on the stamp. */
+  caption?: string;
+}
+
 export interface Trip {
   id: string;
   parkId: string;
@@ -86,6 +102,8 @@ export interface Trip {
   title: string;
   steps: Step[];
   pins: Pin[];
+  /** None means no photos. */
+  photos?: Photo[];
   /** The export style; none means crayon. */
   style?: "crayon" | "ink" | "pencil" | "marker";
   createdAt: string;

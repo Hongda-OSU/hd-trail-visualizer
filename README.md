@@ -70,6 +70,6 @@ To export a trip, click the export button at the top right; it needs at least on
 
 To get Apple Watch tracks, open the Health app on the iPhone, tap your picture, choose Export All Health Data, and send `export.zip` to the Mac. Each workout's track is a `.gpx` file in `apple_health_export/workout-routes/`. The zip holds all your health data, so delete it once the tracks are imported.
 
-Parks and trips are stored in `~/Library/Application Support/hd-trail-visualizer/`, and each park's ground pictures in `ground/` there. To delete a trip, quit the app and remove its file from `trips/`.
+Parks and trips are stored in `~/Library/Application Support/hd-trail-visualizer/`, each park's ground pictures in `ground/` there, and each trip's photos in `photos/`: small copies without the place, time and camera the originals record. To delete a trip, quit the app and remove its file from `trips/`; its photos go the next time the app starts.
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License. Terrain shading and aerial photos are from the [USGS National Map](https://www.usgs.gov/programs/national-geospatial-program/national-map), in the public domain.

@@ -2,6 +2,7 @@ mod export;
 mod gpx;
 mod ground;
 mod park;
+mod photos;
 mod places;
 mod routing;
 mod store;
@@ -13,6 +14,7 @@ use std::time::Duration;
 
 use ground::Ground;
 use park::{Candidate, Park, ParkSummary, Progress};
+use photos::Added;
 use places::Places;
 use routing::{Coord, Graph, Routed};
 use tauri::image::Image;
@@ -195,6 +197,37 @@ fn save_trip(file: String, trip: Trip) -> Result<TripFile, String> {
     trips::save(&trips::dir(), &file, trip)
 }
 
+/// Asks which photos to stick on trip `trip_id` and copies each into
+/// the trip's photo folder: one answer a file picked, none when the
+/// dialog is cancelled.
+#[tauri::command]
+async fn add_photos(window: Window, trip_id: String) -> Result<Vec<Added>, String> {
+    let dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("选要贴到地图上的照片")
+        .add_filter("照片", &["heic", "heif", "jpg", "jpeg"]);
+    let dialog = match window.path().picture_dir() {
+        Ok(dir) => dialog.set_directory(dir),
+        Err(_) => dialog,
+    };
+    let Some(picked) = dialog.blocking_pick_files() else {
+        return Ok(vec![]);
+    };
+    let sources = picked
+        .into_iter()
+        .map(|f| f.into_path().map_err(|e| format!("无效的照片位置：{e}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    photos::add(&photos::dir(), &trip_id, &sources)
+}
+
+/// The JPEG bytes of photo `file` of trip `trip_id`, raw.
+#[tauri::command]
+fn photo_picture(trip_id: String, file: String) -> Result<Response, String> {
+    photos::picture(&photos::dir(), &trip_id, &file).map(Response::new)
+}
+
 /// The bytes a command was sent as they are, not as JSON: a picture.
 fn raw_body<'a>(request: &'a Request<'_>) -> Result<&'a [u8], String> {
     match request.body() {
@@ -338,6 +371,8 @@ pub fn run() {
         .manage(OpenGraph::default())
         .setup(|app| {
             app.set_menu(app_menu(app.handle())?)?;
+            // No trip is open yet, so no photo can be undone back.
+            std::thread::spawn(|| photos::sweep(&photos::dir(), &trips::dir()));
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -388,6 +423,8 @@ pub fn run() {
             load_trip,
             create_trip,
             save_trip,
+            add_photos,
+            photo_picture,
             export_picture,
             export_trip,
             copy_picture,

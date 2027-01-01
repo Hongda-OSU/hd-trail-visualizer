@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::park;
+use crate::photos;
 use crate::routing::Coord;
 use crate::store;
 
@@ -24,6 +25,9 @@ pub struct Trip {
     pub title: String,
     pub steps: Vec<Step>,
     pub pins: Vec<Pin>,
+    /// Photos stuck on the map as stamps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub photos: Vec<Photo>,
     /// The export style; none means crayon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<Style>,
@@ -85,6 +89,26 @@ pub struct Pin {
     pub label: String,
     #[serde(default)]
     pub note: String,
+}
+
+/// A photo stuck on the map as a stamp.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Photo {
+    pub id: String,
+    /// Its copy's name in `photos/<trip id>/`.
+    pub file: String,
+    /// The copy's size in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// Where it was taken.
+    pub lng_lat: Coord,
+    /// Where the stamp was dragged to; none leaves placing it to the map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp_at: Option<Coord>,
+    /// A few words written on the stamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
 }
 
 /// A trip and the file it is in: the file name without `.json`.
@@ -200,6 +224,7 @@ pub fn create(
         title: title.trim().into(),
         steps: vec![],
         pins: vec![],
+        photos: vec![],
         style: None,
         created_at: now.clone(),
         updated_at: now,
@@ -297,6 +322,15 @@ fn check(trip: &Trip) -> Result<(), String> {
         }
         if !(step.meters.is_finite() && step.meters >= 0.0) {
             return Err(format!("第 {n} 段的距离无效"));
+        }
+    }
+    for (i, photo) in trip.photos.iter().enumerate() {
+        let n = i + 1;
+        if !photos::is_file_name(&photo.file) {
+            return Err(format!("第 {n} 张照片的文件名无效：{}", photo.file));
+        }
+        if photo.width == 0 || photo.height == 0 {
+            return Err(format!("第 {n} 张照片没有大小"));
         }
     }
     Ok(())
@@ -449,6 +483,7 @@ mod tests {
                 title: "t".into(),
                 steps: vec![],
                 pins: vec![],
+                photos: vec![],
                 style: None,
                 created_at: String::new(),
                 updated_at: String::new(),
@@ -561,6 +596,26 @@ mod tests {
             note: "看日落".into(),
         }];
         trip.style = Some(Style::Ink);
+        trip.photos = vec![
+            Photo {
+                id: "ph1".into(),
+                file: "ph1.jpg".into(),
+                width: 1200,
+                height: 900,
+                lng_lat: [-86.2494074, 39.1609771],
+                stamp_at: Some([-86.2481, 39.1622]),
+                caption: Some("Ogle Lake".into()),
+            },
+            Photo {
+                id: "ph2".into(),
+                file: "ph3.jpg".into(),
+                width: 900,
+                height: 1200,
+                lng_lat: [-86.2166439, 39.1666419],
+                stamp_at: None,
+                caption: None,
+            },
+        ];
         let saved = save(&dir, &made.file, trip).unwrap();
         assert_eq!(load(&dir, &saved.file).unwrap(), saved.trip);
 
@@ -572,6 +627,19 @@ mod tests {
         let drive = json["steps"][1].as_object().unwrap();
         assert!(!drive.contains_key("freeRanges") && !drive.contains_key("note"));
         assert_eq!(json["style"], "ink");
+        assert_eq!(
+            json["photos"],
+            serde_json::json!([
+                {"id": "ph1", "file": "ph1.jpg", "width": 1200, "height": 900,
+                 "lngLat": [-86.2494074, 39.1609771], "stampAt": [-86.2481, 39.1622], "caption": "Ogle Lake"},
+                {"id": "ph2", "file": "ph3.jpg", "width": 900, "height": 1200,
+                 "lngLat": [-86.2166439, 39.1666419]},
+            ])
+        );
+        // A trip with no photos has no such field, as before photos.
+        let plain = create(&dir, PARK, NAME, "2026-11-29", "t").unwrap();
+        let text = fs::read_to_string(dir.join(format!("{}.json", plain.file))).unwrap();
+        assert!(!text.contains("photos"), "{text}");
         assert_eq!(
             json["pins"][0]["lngLat"],
             serde_json::json!([-86.2166439, 39.1666419])
@@ -605,6 +673,28 @@ mod tests {
             (negative, "第 2 段的距离无效"),
         ] {
             let err = save(&dir, &made.file, with(step)).unwrap_err();
+            assert_eq!(err, format!("保存出行失败：{error}"));
+        }
+        let photo = |file: &str, width: u32| Trip {
+            photos: vec![Photo {
+                id: "ph1".into(),
+                file: file.into(),
+                width,
+                height: 3,
+                lng_lat: line[0],
+                stamp_at: None,
+                caption: None,
+            }],
+            ..made.trip.clone()
+        };
+        for (trip, error) in [
+            (
+                photo("../ph1.jpg", 4),
+                "第 1 张照片的文件名无效：../ph1.jpg",
+            ),
+            (photo("ph1.jpg", 0), "第 1 张照片没有大小"),
+        ] {
+            let err = save(&dir, &made.file, trip).unwrap_err();
             assert_eq!(err, format!("保存出行失败：{error}"));
         }
         let bad_date = Trip {

@@ -48,6 +48,15 @@ export type TripEntry =
     }
   | { file: string; error: string };
 
+/**
+ * What adding one photo came to: its copy in the trip's photo folder,
+ * and where it says it was taken, or why it was not added. `name` is
+ * the file picked.
+ */
+export type AddedPhoto =
+  | { name: string; file: string; width: number; height: number; lngLat: LngLat | null }
+  | { name: string; error: string };
+
 /** A trip and the file it is saved in, under `trips/`. */
 export interface TripFile {
   file: string;
@@ -103,6 +112,10 @@ export const api = {
   createTrip: (parkId: string, date: string, title: string) => invoke<TripFile>("create_trip", { parkId, date, title }),
   /** Saves `trip`, read from `file`; the file it is in now comes back, renamed if its date changed. */
   saveTrip: (file: string, trip: Trip) => invoke<TripFile>("save_trip", { file, trip }),
+  /** Asks which photos to stick on the trip and copies each, small and without its place; none when cancelled. */
+  addPhotos: (tripId: string) => invoke<AddedPhoto[]>("add_photos", { tripId }),
+  /** A photo's JPEG bytes. */
+  photoPicture: (tripId: string, file: string) => invoke<ArrayBuffer>("photo_picture", { tripId, file }),
   /** The park's overlooks, canyons and rocks with the ways to them; null when its file has no visitor centre. */
   places: (parkId: string) => invoke<Places | null>("places", { parkId }),
   /** Joins placed points along the park's trails; points farther than `snapMeters` from a trail stay put. */
