@@ -2,9 +2,10 @@
 // with its number, distance and note, then the pins with their names
 // and notes. The step or pin that is selected opens up, with its note
 // to write, its tools (split a walk, rub part of it out, trace part of
-// it again, delete) and how to draw it. Under the steps are the ways to
-// add one; at the bottom, whether the trip is saved. The trip's title
-// and date are in the toolbar.
+// it again), how to draw it and, last, a way to delete it. The timeline
+// ends in a ring with a plus, the next step to be, beside the ways to
+// add it; at the bottom, what went wrong, if anything did: a trip that
+// saved says nothing. The trip's title and date are in the toolbar.
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { errorText, km } from "../api";
@@ -84,9 +85,11 @@ const styles = stylex.create({
     pointerEvents: "none",
   },
   linkDrive: { borderLeftStyle: "dashed", borderLeftColor: colors.drive },
-  // The selected step's card sits 4 px lower in its place.
-  linkFromCard: { top: 37 },
-  linkToCard: { bottom: -9 },
+  // From the last step to the one not made yet.
+  linkNext: { borderLeftStyle: "dotted", borderLeftColor: colors.muted, opacity: 0.6 },
+  // The selected step's card sits 5 px lower in its place.
+  linkFromCard: { top: 38 },
+  linkToCard: { bottom: -10 },
   row: { display: "flex", alignItems: "flex-start", gap: 10, paddingBlock: 7, paddingInline: 8 },
   // A step or pin that is not selected is one button: click it to select
   // it. Under the pointer its words turn orange, as the park page's rows do.
@@ -101,8 +104,10 @@ const styles = stylex.create({
     textAlign: "left",
     cursor: "pointer",
   },
-  // The selected one, opened up.
-  card: { marginBlock: 4, paddingBottom: 10, borderRadius: 8, backgroundColor: colors.accentSoft },
+  // The selected one, opened up. All it holds stands between two lines:
+  // the rows' text column at its left, 12 px from its right edge.
+  card: { marginBlock: 4, paddingBottom: 12, borderRadius: 8, backgroundColor: colors.accentSoft },
+  cardRow: { paddingTop: 8, paddingRight: 12, paddingBottom: 0, paddingLeft: 8 },
   // A step's number in a thin ring, as on the park page, in the colour and stroke of its line on the map.
   ring: {
     flexGrow: "0",
@@ -130,6 +135,8 @@ const styles = stylex.create({
   // A pin has a dot where a step has its number, as on the map.
   // It sits beside one line of text, not two.
   pin: { marginTop: -2, borderColor: "transparent" },
+  // In its card it is level with the name being written.
+  pinOn: { marginTop: 1 },
   pinDot: { width: 8, height: 8, borderRadius: "50%", backgroundColor: colors.text },
   text: {
     flexGrow: "1",
@@ -143,28 +150,27 @@ const styles = stylex.create({
   title: { lineHeight: "18px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   unnamed: { color: colors.muted },
   sub: { fontSize: 12, lineHeight: "17px", color: colors.muted, fontVariantNumeric: "tabular-nums" },
-  // A note or a name to write; its text sits where the row's title was.
+  // A note or a name to write: a line of text with a rule under it and
+  // no frame, so its words start on the column's line. As tall as the
+  // ring beside it, and level with it.
   input: {
     minWidth: 0,
-    height: 26,
-    marginTop: -4,
-    marginBottom: 2,
-    marginLeft: -7,
-    paddingBlock: 0,
-    paddingInline: 6,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: { default: colors.border, ":focus": colors.accentText },
-    borderRadius: 6,
+    height: 24,
+    padding: 0,
+    borderWidth: 0,
+    borderRadius: 0,
     outline: "none",
-    backgroundColor: colors.bar,
+    boxShadow: { default: `0 1px 0 ${colors.border}`, ":focus": `0 1px 0 ${colors.accentText}` },
+    backgroundColor: "transparent",
     color: "inherit",
     fontFamily: "inherit",
     fontSize: "inherit",
   },
-  second: { marginTop: 2 },
-  // The selected one's tools, under its text and in line with it.
-  tools: { display: "flex", gap: 2, paddingTop: 4, paddingRight: 8, paddingLeft: 34 },
+  second: { marginTop: 4 },
+  cardSub: { marginTop: 5 },
+  // The selected one's tools. A tool's own room round its icon and words
+  // is taken off the row's sides, to keep both on the card's two lines.
+  tools: { display: "flex", gap: 4, paddingTop: 8, paddingRight: 5, paddingLeft: 33 },
   tool: {
     display: "inline-flex",
     alignItems: "center",
@@ -183,10 +189,50 @@ const styles = stylex.create({
   },
   // The tool in hand.
   toolOn: { backgroundColor: { default: colors.accent, ":hover": colors.accent }, color: colors.onAccent },
-  remove: { marginLeft: "auto", color: { default: colors.muted, ":hover": colors.danger } },
-  hint: { marginTop: 8, marginRight: 10, marginBottom: 0, marginLeft: 40 },
-  // Ways to add a step, after the last one and in line with the steps' text.
-  adds: { display: "flex", gap: 16, paddingTop: 6, paddingLeft: 52 },
+  hint: { marginTop: 6, marginRight: 12, marginBottom: 0, marginLeft: 40 },
+  // Under the text with no tools between, it needs more room to read as its own paragraph.
+  hintAlone: { marginTop: 10 },
+  // Deleting is the one thing in the card not to click in passing: a line
+  // of its own at the foot, ruled off from the tools.
+  foot: {
+    display: "flex",
+    marginTop: 10,
+    marginRight: 12,
+    marginLeft: 40,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: `color-mix(in srgb, ${colors.border} 70%, transparent)`,
+  },
+  remove: { marginLeft: -7, color: { default: colors.muted, ":hover": colors.danger } },
+  // The step not made yet: where the timeline goes on, or starts.
+  next: { alignItems: "center" },
+  nextRing: { marginTop: 0, borderStyle: "dashed", borderColor: colors.muted, color: colors.muted },
+  kinds: { display: "flex", alignItems: "center", gap: 6 },
+  // A way to add a step, outlined as the map draws that kind of step.
+  kind: {
+    display: "inline-flex",
+    alignItems: "center",
+    height: 24,
+    paddingBlock: 0,
+    paddingInline: 10,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
+    borderRadius: 12,
+    backgroundColor: { default: "transparent", ":hover": colors.hover },
+    color: colors.muted,
+    fontFamily: "inherit",
+    fontSize: 12,
+    whiteSpace: "nowrap",
+    cursor: "pointer",
+  },
+  kindWalk: { borderColor: `color-mix(in srgb, ${colors.accentText} 60%, transparent)`, color: colors.accentText },
+  kindDrive: {
+    borderStyle: "dashed",
+    borderColor: `color-mix(in srgb, ${colors.drive} 70%, transparent)`,
+    color: colors.drive,
+  },
   add: {
     display: "inline-flex",
     alignItems: "center",
@@ -207,8 +253,7 @@ const styles = stylex.create({
   headAdd: { marginLeft: "auto", marginBlock: -3, alignSelf: "center" },
   waiting: { color: colors.accentText },
   message: { margin: 0, lineHeight: 1.5 },
-  status: { paddingTop: 8, paddingBottom: 12, paddingInline: 20, textAlign: "right" },
-  problem: { textAlign: "left" },
+  problem: { paddingTop: 8, paddingBottom: 12, paddingInline: 20 },
 });
 
 const MODE = { walk: "步行", drive: "开车" };
@@ -280,13 +325,10 @@ export function StepList({ editor }: { editor: TripEditor }) {
   const at = steps.findIndex((s) => s.key === selected);
   const driven = driveMeters(steps);
 
-  let status;
-  if (editor.routeError) status = <p {...stylex.props(ui.error, styles.problem)}>连线失败：{editor.routeError}</p>;
-  else if (editor.saveError)
-    status = (
-      <p {...stylex.props(ui.error, styles.problem)}>没保存上：{editor.saveError}。改动还在，下次改动时会再存。</p>
-    );
-  else status = <p {...stylex.props(ui.note)}>{editor.saving ? "正在保存…" : "已自动保存"}</p>;
+  // Every change is saved by itself, so only a failure is worth a line.
+  let problem: string | null = null;
+  if (editor.routeError) problem = `连线失败：${editor.routeError}`;
+  else if (editor.saveError) problem = `没保存上：${editor.saveError}`;
 
   return (
     <aside aria-label="出行" {...stylex.props(styles.root)}>
@@ -303,15 +345,15 @@ export function StepList({ editor }: { editor: TripEditor }) {
             )}
           </h2>
           {steps.length === 0 && (
-            <p {...stylex.props(ui.note, styles.lead)}>
-              点下面的「+ 步行」「+ 开车」开始画，或用「+ 导入 GPX」导入手表记的轨迹。
-            </p>
+            <p {...stylex.props(ui.note, styles.lead)}>点「步行」或「开车」开始画，或导入手表记的 GPX 轨迹。</p>
           )}
 
           <ol {...stylex.props(styles.list)}>
             {steps.map((s, i) => {
               const on = s.key === selected;
               const number = numbers[i];
+              // A drive, or a walk with no line yet, has no tools.
+              const tooled = canSplit(s) || canErase(s) || canRedraw(s);
               const ring = (
                 <span
                   aria-label={number ? `第 ${number} 段` : "还没画好的一段"}
@@ -327,20 +369,19 @@ export function StepList({ editor }: { editor: TripEditor }) {
               );
               return (
                 <li key={s.key} ref={on ? selectedRow : undefined} {...stylex.props(styles.item)}>
-                  {i < steps.length - 1 && (
-                    <span
-                      aria-hidden
-                      {...stylex.props(
-                        styles.link,
-                        s.mode === "drive" && styles.linkDrive,
-                        on && styles.linkFromCard,
-                        i + 1 === at && styles.linkToCard,
-                      )}
-                    />
-                  )}
+                  <span
+                    aria-hidden
+                    {...stylex.props(
+                      styles.link,
+                      s.mode === "drive" && styles.linkDrive,
+                      i === steps.length - 1 && styles.linkNext,
+                      on && styles.linkFromCard,
+                      i + 1 === at && styles.linkToCard,
+                    )}
+                  />
                   {on ? (
                     <div {...stylex.props(styles.card)}>
-                      <div {...stylex.props(styles.row)}>
+                      <div {...stylex.props(styles.row, styles.cardRow)}>
                         {ring}
                         <div {...stylex.props(styles.text)}>
                           <input
@@ -350,55 +391,61 @@ export function StepList({ editor }: { editor: TripEditor }) {
                             onChange={(e) => editor.setNote(s.key, e.target.value)}
                             {...stylex.props(styles.input)}
                           />
-                          <span {...stylex.props(styles.sub)}>
+                          <span {...stylex.props(styles.sub, styles.cardSub)}>
                             {madeBy(s)} · {stepState(s)}
                           </span>
                         </div>
                       </div>
-                      <div {...stylex.props(styles.tools)}>
-                        {canSplit(s) && (
-                          <button
-                            type="button"
-                            aria-pressed={editor.splitting}
-                            onClick={() => editor.toggleTool("split", s.key)}
-                            {...stylex.props(styles.tool, editor.splitting && styles.toolOn)}
-                          >
-                            <Icon name="scissors" size={14} />
-                            拆开
-                          </button>
-                        )}
-                        {canErase(s) && (
-                          <button
-                            type="button"
-                            aria-pressed={editor.erasing}
-                            onClick={() => editor.toggleTool("erase", s.key)}
-                            {...stylex.props(styles.tool, editor.erasing && styles.toolOn)}
-                          >
-                            <Icon name="eraser" size={14} />
-                            擦除
-                          </button>
-                        )}
-                        {canRedraw(s) && (
-                          <button
-                            type="button"
-                            aria-pressed={editor.redrawing}
-                            onClick={() => editor.toggleTool("redraw", s.key)}
-                            {...stylex.props(styles.tool, editor.redrawing && styles.toolOn)}
-                          >
-                            <Icon name="pencil" size={14} />
-                            重描
-                          </button>
-                        )}
+                      {tooled && (
+                        <div {...stylex.props(styles.tools)}>
+                          {canSplit(s) && (
+                            <button
+                              type="button"
+                              aria-pressed={editor.splitting}
+                              onClick={() => editor.toggleTool("split", s.key)}
+                              {...stylex.props(styles.tool, editor.splitting && styles.toolOn)}
+                            >
+                              <Icon name="scissors" size={14} />
+                              拆开
+                            </button>
+                          )}
+                          {canErase(s) && (
+                            <button
+                              type="button"
+                              aria-pressed={editor.erasing}
+                              onClick={() => editor.toggleTool("erase", s.key)}
+                              {...stylex.props(styles.tool, editor.erasing && styles.toolOn)}
+                            >
+                              <Icon name="eraser" size={14} />
+                              擦除
+                            </button>
+                          )}
+                          {canRedraw(s) && (
+                            <button
+                              type="button"
+                              aria-pressed={editor.redrawing}
+                              onClick={() => editor.toggleTool("redraw", s.key)}
+                              {...stylex.props(styles.tool, editor.redrawing && styles.toolOn)}
+                            >
+                              <Icon name="pencil" size={14} />
+                              重描
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      <p {...stylex.props(ui.note, styles.hint, !tooled && styles.hintAlone)}>
+                        {hint(editor, s, number)}
+                      </p>
+                      <div {...stylex.props(styles.foot)}>
                         <button
                           type="button"
                           onClick={() => editor.deleteStep(s.key)}
                           {...stylex.props(styles.tool, styles.remove)}
                         >
-                          <Icon name="close" size={14} />
-                          删除
+                          <Icon name="trash" size={14} />
+                          删除这一段
                         </button>
                       </div>
-                      <p {...stylex.props(ui.note, styles.hint)}>{hint(editor, s, number)}</p>
                     </div>
                   ) : (
                     <button
@@ -418,23 +465,34 @@ export function StepList({ editor }: { editor: TripEditor }) {
                 </li>
               );
             })}
+            <li {...stylex.props(styles.item)}>
+              <div {...stylex.props(styles.row, styles.next)}>
+                <span aria-hidden {...stylex.props(styles.ring, styles.nextRing)}>
+                  <Icon name="plus" size={12} />
+                </span>
+                <div role="group" aria-label="加一段" {...stylex.props(styles.kinds)}>
+                  <button
+                    type="button"
+                    onClick={() => editor.addStep("walk")}
+                    {...stylex.props(styles.kind, styles.kindWalk)}
+                  >
+                    步行
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => editor.addStep("drive")}
+                    {...stylex.props(styles.kind, styles.kindDrive)}
+                  >
+                    开车
+                  </button>
+                  <button type="button" onClick={() => gpxFile.current?.click()} {...stylex.props(styles.kind)}>
+                    导入 GPX
+                  </button>
+                  <input ref={gpxFile} type="file" accept=".gpx" hidden onChange={(e) => void importGpx(e)} />
+                </div>
+              </div>
+            </li>
           </ol>
-
-          <div {...stylex.props(styles.adds)}>
-            <button type="button" onClick={() => editor.addStep("walk")} {...stylex.props(styles.add)}>
-              <Icon name="plus" size={13} />
-              步行
-            </button>
-            <button type="button" onClick={() => editor.addStep("drive")} {...stylex.props(styles.add)}>
-              <Icon name="plus" size={13} />
-              开车
-            </button>
-            <button type="button" onClick={() => gpxFile.current?.click()} {...stylex.props(styles.add)}>
-              <Icon name="plus" size={13} />
-              导入 GPX
-            </button>
-            <input ref={gpxFile} type="file" accept=".gpx" hidden onChange={(e) => void importGpx(e)} />
-          </div>
         </section>
 
         <section {...stylex.props(styles.section)}>
@@ -457,7 +515,7 @@ export function StepList({ editor }: { editor: TripEditor }) {
             {pins.map((p) => {
               const on = p.id === selectedPin;
               const dot = (
-                <span aria-hidden {...stylex.props(styles.ring, styles.pin)}>
+                <span aria-hidden {...stylex.props(styles.ring, styles.pin, on && styles.pinOn)}>
                   <span {...stylex.props(styles.pinDot)} />
                 </span>
               );
@@ -465,7 +523,7 @@ export function StepList({ editor }: { editor: TripEditor }) {
                 <li key={p.id} ref={on ? selectedRow : undefined} {...stylex.props(styles.item)}>
                   {on ? (
                     <div {...stylex.props(styles.card)}>
-                      <div {...stylex.props(styles.row)}>
+                      <div {...stylex.props(styles.row, styles.cardRow)}>
                         {dot}
                         <div {...stylex.props(styles.text)}>
                           <input
@@ -485,17 +543,19 @@ export function StepList({ editor }: { editor: TripEditor }) {
                           />
                         </div>
                       </div>
-                      <div {...stylex.props(styles.tools)}>
+                      <p {...stylex.props(ui.note, styles.hint, styles.hintAlone)}>
+                        拖动地图上的圆点可以移动这个打点。
+                      </p>
+                      <div {...stylex.props(styles.foot)}>
                         <button
                           type="button"
                           onClick={() => editor.deletePin(p.id)}
                           {...stylex.props(styles.tool, styles.remove)}
                         >
-                          <Icon name="close" size={14} />
-                          删除
+                          <Icon name="trash" size={14} />
+                          删除这个打点
                         </button>
                       </div>
-                      <p {...stylex.props(ui.note, styles.hint)}>拖动地图上的圆点可以移动这个打点。</p>
                     </div>
                   ) : (
                     <button
@@ -519,7 +579,7 @@ export function StepList({ editor }: { editor: TripEditor }) {
         </section>
       </div>
 
-      <div {...stylex.props(styles.status)}>{status}</div>
+      {problem && <p {...stylex.props(ui.error, styles.problem)}>{problem}</p>}
 
       {gpxError && (
         <Dialog labelledBy="gpx-error-title" onClose={() => setGpxError(null)}>
