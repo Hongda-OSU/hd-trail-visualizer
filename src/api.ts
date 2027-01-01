@@ -69,6 +69,22 @@ export interface Ground {
   aerial: boolean;
 }
 
+/** A place to walk to and the way there along the trails. */
+export interface Place {
+  name: string;
+  /** Where the place is; `path` ends on the trail beside it. */
+  at: LngLat;
+  /** Whole metres, one way. */
+  meters: number;
+  path: LngLat[];
+}
+
+/** A park's places, nearest first, as walked to from its visitor centre, `from`. */
+export interface Places {
+  from: string;
+  places: Place[];
+}
+
 export const api = {
   searchParks: (query: string) => invoke<Candidate[]>("search_parks", { query }),
   downloadPark: (osmId: string, onProgress: (p: DownloadProgress) => void) => {
@@ -87,6 +103,8 @@ export const api = {
   createTrip: (parkId: string, date: string, title: string) => invoke<TripFile>("create_trip", { parkId, date, title }),
   /** Saves `trip`, read from `file`; the file it is in now comes back, renamed if its date changed. */
   saveTrip: (file: string, trip: Trip) => invoke<TripFile>("save_trip", { file, trip }),
+  /** The park's overlooks, canyons and rocks with the ways to them; null when its file has no visitor centre. */
+  places: (parkId: string) => invoke<Places | null>("places", { parkId }),
   /** Joins placed points along the park's trails; points farther than `snapMeters` from a trail stay put. */
   route: (parkId: string, points: LngLat[], snapMeters: number) =>
     invoke<Routed>("route", { parkId, points, snapMeters }),

@@ -1,18 +1,20 @@
 // A downloaded park: its map, opening on the waymarked routes, with the
-// park's figures, routes and trips in a panel beside it.
+// park's figures, routes and trips in a panel beside it. A park nobody
+// has mapped routes for lists its places instead, by how far each is
+// from the visitor centre, as such a park's own map does.
 import { useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { api, errorText, type ParkSummary, type TripEntry } from "../api";
+import { api, errorText, type ParkSummary, type Places, type TripEntry } from "../api";
 import type { Parks } from "../hooks/useParks";
 import { useRecent } from "../hooks/useRecent";
 import { useTrips } from "../hooks/useTrips";
-import { parkRoutes, routesBBox } from "../map/routes";
-import type { Park } from "../map/types";
+import { linesBBox, parkRoutes, routesBBox } from "../map/routes";
+import type { LngLat, Park } from "../map/types";
 import { Button, Icon, ui } from "../ui";
 import { colors, layout } from "../tokens.stylex";
 import { DownloadStatus } from "./DownloadStatus";
 import { LookSwitch } from "./LookSwitch";
-import { MapCanvas } from "./MapCanvas";
+import { MapCanvas, type Dot } from "./MapCanvas";
 import { ParkInfo } from "./ParkInfo";
 
 type Trip = Exclude<TripEntry, { error: string }>;
@@ -108,8 +110,11 @@ export function ParkMap({
 }) {
   const [park, setPark] = useState<Park | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The ways of the route under the pointer in the panel.
+  // The ways of the route under the pointer in the panel, or the way to the place under it.
   const [lit, setLit] = useState<string[] | null>(null);
+  const [trace, setTrace] = useState<LngLat[] | null>(null);
+  // The places found for a park, kept with the park they were found for.
+  const [found, setFound] = useState<{ park: Park; places: Places | null } | null>(null);
   const { trips } = useTrips();
   const recent = useRecent();
   const revision = parks.revisions[summary.id] ?? 0;
@@ -127,9 +132,39 @@ export function ParkMap({
     };
   }, [summary.id, revision]);
 
+  // Only a park with no mapped routes lists places.
+  useEffect(() => {
+    if (!park || park.routes.length > 0) return;
+    let live = true;
+    api.places(park.id).then(
+      (places) => live && setFound({ park, places }),
+      () => live && setFound({ park, places: null }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [park]);
+  const places = park && park.routes.length === 0 && found?.park === park ? found.places : null;
+  // Until its places are found the map does not know where to open, and would jump.
+  const finding = !!park && park.routes.length === 0 && found?.park !== park;
+
   const routes = useMemo(() => (park ? parkRoutes(park) : []), [park]);
-  // The map opens on the waymarked routes, ⌘0 shows the whole park.
-  const focus = useMemo(() => (park && routesBBox(park, routes, ROUTE_MARGIN_M)) ?? undefined, [park, routes]);
+  // The map opens on the waymarked routes, or the ways to the places; ⌘0 shows the whole park.
+  const focus = useMemo(() => {
+    if (!park) return undefined;
+    const box = places
+      ? linesBBox(
+          places.places.map((p) => p.path),
+          ROUTE_MARGIN_M,
+        )
+      : routesBBox(park, routes, ROUTE_MARGIN_M);
+    return box ?? undefined;
+  }, [park, routes, places]);
+  // Each place on the map under the number the panel lists it by.
+  const dots = useMemo(
+    (): Dot[] => (places?.places ?? []).map((p, i) => ({ at: p.at, label: String(i + 1), lit: p.path === trace })),
+    [places, trace],
+  );
   const here = trips
     .filter((t): t is Trip => !("error" in t) && t.parkId === summary.id)
     .sort((a, b) => b.date.localeCompare(a.date));
@@ -161,15 +196,24 @@ export function ParkMap({
           重新下载
         </Button>
       </header>
-      {park ? (
+      {park && !finding ? (
         <div {...stylex.props(styles.body)}>
-          <MapCanvas park={park} focus={focus} credit highlight={lit ?? undefined} />
+          <MapCanvas
+            park={park}
+            focus={focus}
+            credit
+            highlight={lit ?? undefined}
+            trace={trace ?? undefined}
+            dots={dots}
+          />
           <ParkInfo
             summary={summary}
             osmBase={current.osmBase}
             routes={routes}
+            places={places}
             trips={here}
             onHighlight={setLit}
+            onTrace={setTrace}
             onOpenTrip={(t) => {
               recent.add(t.id);
               onOpenTrip(t.file);

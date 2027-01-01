@@ -8,9 +8,11 @@ import * as stylex from "@stylexjs/stylex";
 import { select } from "d3-selection";
 import { zoom, zoomIdentity, zoomTransform, type D3ZoomEvent, type ZoomBehavior } from "d3-zoom";
 import { groundMarkup, renderBaseMap, trailName } from "../map/basemap";
+import { spreadDots } from "../map/dots";
 import { TrailIndex } from "../map/hit";
 import { expandBBox, makeProjection } from "../map/projection";
 import { isDark } from "../map/styles";
+import { fontFamily } from "../map/svg";
 import type { TripDrawing } from "../map/trip";
 import type { BBox, LngLat, Park } from "../map/types";
 import { useGround } from "../hooks/useGround";
@@ -62,6 +64,9 @@ const MIN_INK = 0.7;
  * their names should still be one size.
  */
 const NAME_SHARE = 0.85;
+/** How wide a numbered dot shows, in pixels, and the room kept between two of them. */
+const DOT_PX = 17;
+const DOT_GAP_PX = 1.5;
 /** The most drawings kept for zooms already shown. */
 const MAX_DRAWINGS = 24;
 
@@ -98,6 +103,18 @@ function sameDrawing(a: TripDrawing | undefined, b: TripDrawing | undefined): bo
 export interface Mark {
   at: LngLat;
   color: string;
+}
+
+/**
+ * A place drawn as a ring with its number in it, as a list beside the
+ * map numbers it: the same size on screen at any zoom, and moved off
+ * another dot it would cover.
+ */
+export interface Dot {
+  at: LngLat;
+  label: string;
+  /** Filled with the walk colour, as the way to it is lit. */
+  lit?: boolean;
 }
 
 /** A point that can be dragged; drawn as a ring, the same size on screen at any zoom. */
@@ -148,7 +165,8 @@ const styles = stylex.create({
     backgroundColor: colors.window,
     color: colors.text,
     fontSize: 12,
-    whiteSpace: "nowrap",
+    // A trail on two routes names each on a line of its own.
+    whiteSpace: "pre",
     transform: "translate(12px, -130%)",
   },
   // Light on a dark map, where the chrome's own dark would not show.
@@ -166,6 +184,7 @@ export function MapCanvas({
   park,
   trip,
   marks = [],
+  dots = [],
   onPick,
   onStroke,
   handles = [],
@@ -174,10 +193,13 @@ export function MapCanvas({
   focus,
   credit = false,
   highlight,
+  trace,
 }: {
   park: Park;
   trip?: TripDrawing;
   marks?: Mark[];
+  /** Numbered places, given nearest first: where two meet, the nearer is drawn on top. */
+  dots?: Dot[];
   /** Called with where a click landed and how far, in metres, it may snap. */
   onPick?: (at: LngLat, snapM: number) => void;
   /**
@@ -201,6 +223,8 @@ export function MapCanvas({
   credit?: boolean;
   /** Ways to light up as the pointer does a trail, such as a route picked from a list. */
   highlight?: string[];
+  /** A line to light up the same way, such as the way to a place picked from a list. */
+  trace?: LngLat[];
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const viewRef = useRef<SVGGElement>(null);
@@ -209,6 +233,8 @@ export function MapCanvas({
   const [drawing, setDrawing] = useState<{ zoom: number; svg: string } | null>(null);
   // How big handles and dots show, set as the map is drawn so they shrink with it.
   const [ink, setInk] = useState(1);
+  // The zoom on screen when the map was last drawn; numbered dots are sized and spread for it.
+  const [shownK, setShownK] = useState(1);
   const tripRef = useRef(trip);
   const [picked] = useLook();
   // The look as this park can show it, with its picture of the ground once that is read.
@@ -244,10 +270,20 @@ export function MapCanvas({
   }, [hover, park, proj]);
   const lit = useMemo(() => {
     const ids = new Set(highlight);
-    return park.features.flatMap((f) =>
+    const ways = park.features.flatMap((f) =>
       ids.has(f.id) && f.geometry.type === "LineString" ? [f.geometry.coordinates.map(proj.project)] : [],
     );
-  }, [highlight, park, proj]);
+    return trace ? [...ways, trace.map(proj.project)] : ways;
+  }, [highlight, trace, park, proj]);
+
+  // The numbered dots in zoom 1's pixels, spread apart as far as they show now.
+  const dotsAt = useMemo(() => {
+    const onScreen = dots.map((d): [number, number] => {
+      const [x, y] = proj.project(d.at);
+      return [x * shownK, y * shownK];
+    });
+    return spreadDots(onScreen, DOT_PX + DOT_GAP_PX).map(([x, y]) => [x / shownK, y / shownK]);
+  }, [dots, proj, shownK]);
 
   // Where the map opens, in zoom 1's pixels.
   const focusBox = useMemo((): Box | undefined => {
@@ -290,6 +326,7 @@ export function MapCanvas({
       setDrawing((d) => (d?.zoom === z && d.svg === markup ? d : { zoom: z, svg: markup }));
       // Zoomed in, handles keep their size.
       setInk(k < 1 ? Math.min(1, k / z) : 1);
+      setShownK(k);
     },
     [park, frame],
   );
@@ -583,6 +620,38 @@ export function MapCanvas({
               vectorEffect="non-scaling-stroke"
             />
           ))}
+          {dots
+            .map((d, i) => ({ ...d, i }))
+            // The far ones first and the lit one last, so it is never under another.
+            .sort((a, b) => Number(!!a.lit) - Number(!!b.lit) || b.i - a.i)
+            .map((d) => {
+              const [x, y] = dotsAt[d.i];
+              // On a dark map the walk colour is bright, and white on it would not read.
+              const text = d.lit ? (dark ? look.paper : "#ffffff") : look.ink;
+              return (
+                <g
+                  key={d.i}
+                  transform={`translate(${x.toFixed(2)} ${y.toFixed(2)}) scale(${(1 / shownK).toFixed(4)})`}
+                  pointerEvents="none"
+                >
+                  <circle
+                    r={DOT_PX / 2}
+                    fill={d.lit ? look.walk.stroke : look.paper}
+                    stroke={d.lit ? look.paper : look.ink}
+                    strokeWidth={1.2}
+                  />
+                  <text
+                    y={3.9}
+                    textAnchor="middle"
+                    fontFamily={fontFamily(look, d.label)}
+                    fontSize={d.label.length > 1 ? 11.5 : 12.5}
+                    fill={text}
+                  >
+                    {d.label}
+                  </text>
+                </g>
+              );
+            })}
           {stroke && (
             <polyline
               points={stroke.map((p) => p.join(",")).join(" ")}

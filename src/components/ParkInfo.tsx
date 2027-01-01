@@ -1,9 +1,11 @@
 // The park page's side panel, like a maps app's place card: how often
 // the park was visited and what it holds, its waymarked routes, which
-// light up on the map under the pointer, and the trips made there.
+// light up on the map under the pointer, and the trips made there. A
+// park with no mapped routes lists the places to walk to instead, with
+// how far each is from the visitor centre.
 import { useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { day, km, trailKm, type ParkSummary, type TripEntry } from "../api";
+import { day, km, trailKm, type ParkSummary, type Places, type TripEntry } from "../api";
 import type { ParkRoute } from "../map/routes";
 import { ui } from "../ui";
 import { colors } from "../tokens.stylex";
@@ -58,7 +60,7 @@ const styles = stylex.create({
   // A route is not a button: its row stays as it is under the pointer,
   // which turns into a hand (the user's choice) as the route lights up.
   route: { color: colors.text, backgroundColor: "transparent", cursor: "pointer" },
-  // A route's number in a thin ring, as the map writes "Trail 8"; empty without one.
+  // A route's number in a thin ring, as the map writes "Trail 8"; a dot without one.
   number: {
     flexGrow: 0,
     flexShrink: 0,
@@ -75,7 +77,8 @@ const styles = stylex.create({
     fontWeight: 600,
     fontVariantNumeric: "tabular-nums",
   },
-  noNumber: { borderColor: colors.border },
+  // In place of a number, so the ring does not look like one went missing.
+  noNumber: { width: 4, height: 4, borderRadius: "50%", backgroundColor: "currentColor" },
   // The route under the pointer: its ring fills with the walk colour, as its line does on the map.
   numberLit: { borderColor: colors.accent, backgroundColor: colors.accent, color: colors.onAccent },
   name: {
@@ -103,27 +106,32 @@ const styles = stylex.create({
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
-  none: { paddingRight: 8, paddingLeft: 20 },
 });
 
 export function ParkInfo({
   summary,
   osmBase,
   routes,
+  places,
   trips,
   onHighlight,
+  onTrace,
   onOpenTrip,
 }: {
   summary: ParkSummary;
   /** When OpenStreetMap's data for the park was current. */
   osmBase: string;
   routes: ParkRoute[];
+  /** The places to walk to, listed in place of the routes when the park has them. */
+  places: Places | null;
   /** This park's trips, newest first. */
   trips: Trip[];
   onHighlight: (wayIds: string[] | null) => void;
+  /** The way to the place under the pointer, to light up on the map. */
+  onTrace: (path: Places["places"][number]["path"] | null) => void;
   onOpenTrip: (t: Trip) => void;
 }) {
-  // The route under the pointer, by its place in the list.
+  // The route or place under the pointer, by its place in the list.
   const [lit, setLit] = useState<number | null>(null);
   // trailKm writes "225 km": the figure, then its unit.
   const [trail, trailUnit] = trailKm(summary.trailMeters).split(" ");
@@ -134,50 +142,76 @@ export function ParkInfo({
         <Stat figure={trail} unit={trailUnit} label="步道总长" />
         <Stat figure={String(summary.lakes)} unit="个" label="湖" />
       </div>
-      <section aria-labelledby="park-routes" {...stylex.props(styles.section)}>
-        <div {...stylex.props(styles.head)}>
-          <span id="park-routes">徒步路线</span>
-          <span {...stylex.props(styles.count)}>{routes.length} 条</span>
-        </div>
-        {routes.length === 0 ? (
-          <p {...stylex.props(ui.note, styles.none)}>OpenStreetMap 上没有给这个公园标出徒步路线。</p>
-        ) : (
+      {places ? (
+        <section aria-labelledby="park-places" {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.head)}>
+            <span id="park-places">从游客中心出发</span>
+            <span {...stylex.props(styles.count)}>{places.places.length} 处</span>
+          </div>
           <ul {...stylex.props(styles.list)}>
-            {routes.map((r, i) => (
-              // Pointing at a route lights it up on the map; there is nothing to click.
+            {places.places.map((p, i) => (
+              // Pointing at a place lights up the way to it on the map; there is nothing to click.
               <li
-                key={i}
+                key={p.name}
                 onMouseEnter={() => {
                   setLit(i);
-                  onHighlight(r.wayIds);
+                  onTrace(p.path);
                 }}
                 onMouseLeave={() => {
                   setLit(null);
-                  onHighlight(null);
+                  onTrace(null);
                 }}
                 {...stylex.props(styles.row, styles.route)}
               >
-                <span
-                  aria-hidden="true"
-                  {...stylex.props(styles.number, !r.number && styles.noNumber, lit === i && styles.numberLit)}
-                >
-                  {r.number}
+                {/* The park gives these places no numbers, so the ring counts them, nearest first. */}
+                <span aria-hidden="true" {...stylex.props(styles.number, lit === i && styles.numberLit)}>
+                  {i + 1}
                 </span>
-                <span {...stylex.props(styles.name)}>{r.name ?? r.label}</span>
-                <span {...stylex.props(styles.quiet, styles.quietRoute)}>{km(r.meters)}</span>
+                <span {...stylex.props(styles.name)}>{p.name}</span>
+                <span {...stylex.props(styles.quiet, styles.quietRoute)}>{km(p.meters)}</span>
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      ) : (
+        <section aria-labelledby="park-routes" {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.head)}>
+            <span id="park-routes">徒步路线</span>
+            <span {...stylex.props(styles.count)}>{routes.length} 条</span>
+          </div>
+          {routes.length > 0 && (
+            <ul {...stylex.props(styles.list)}>
+              {routes.map((r, i) => (
+                // Pointing at a route lights it up on the map; there is nothing to click.
+                <li
+                  key={i}
+                  onMouseEnter={() => {
+                    setLit(i);
+                    onHighlight(r.wayIds);
+                  }}
+                  onMouseLeave={() => {
+                    setLit(null);
+                    onHighlight(null);
+                  }}
+                  {...stylex.props(styles.row, styles.route)}
+                >
+                  <span aria-hidden="true" {...stylex.props(styles.number, lit === i && styles.numberLit)}>
+                    {r.number ?? <span {...stylex.props(styles.noNumber)} />}
+                  </span>
+                  <span {...stylex.props(styles.name)}>{r.name ?? r.label}</span>
+                  <span {...stylex.props(styles.quiet, styles.quietRoute)}>{km(r.meters)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
       <section aria-labelledby="park-trips" {...stylex.props(styles.section)}>
         <div {...stylex.props(styles.head)}>
           <span id="park-trips">在这里的出行</span>
           <span {...stylex.props(styles.count)}>{trips.length} 次</span>
         </div>
-        {trips.length === 0 ? (
-          <p {...stylex.props(ui.note, styles.none)}>还没在这里出行过。</p>
-        ) : (
+        {trips.length > 0 && (
           <ul {...stylex.props(styles.list)}>
             {trips.map((t) => (
               <li key={t.file}>

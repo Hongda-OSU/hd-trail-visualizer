@@ -261,6 +261,31 @@ impl Graph {
         out.finish()
     }
 
+    /// The way along trails from `from` to each of `to`, and its length
+    /// in metres, each point snapped onto the network within `snap_m`
+    /// metres: `None` for a point with no trail that near, or one the
+    /// trails do not join to `from`.
+    pub fn ways_from(
+        &self,
+        from: Coord,
+        to: &[Coord],
+        snap_m: f64,
+    ) -> Vec<Option<(Vec<Coord>, f64)>> {
+        let Some(start) = self.snap(from, snap_m) else {
+            return vec![None; to.len()];
+        };
+        let snaps: Vec<Option<Snap>> = to.iter().map(|&p| self.snap(p, snap_m)).collect();
+        let targets: Vec<Snap> = snaps.iter().flatten().copied().collect();
+        let mut ways = self.paths_from(start, &targets, f64::INFINITY).into_iter();
+        snaps
+            .iter()
+            .map(|s| {
+                s.and_then(|_| ways.next().flatten())
+                    .map(|w| (w.path, w.meters))
+            })
+            .collect()
+    }
+
     /// Snaps a traced line onto the trails it follows, keeping loops and
     /// out-and-backs as traced. The line is sampled every `SAMPLE_M`
     /// metres and each sample snaps onto a trail within `snap_m` metres,

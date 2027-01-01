@@ -2,6 +2,7 @@ mod export;
 mod gpx;
 mod ground;
 mod park;
+mod places;
 mod routing;
 mod store;
 mod trips;
@@ -12,6 +13,7 @@ use std::time::Duration;
 
 use ground::Ground;
 use park::{Candidate, Park, ParkSummary, Progress};
+use places::Places;
 use routing::{Coord, Graph, Routed};
 use tauri::image::Image;
 use tauri::ipc::{Channel, InvokeBody, Request, Response};
@@ -116,6 +118,14 @@ fn graph_of(graph: &OpenGraph, park_id: String) -> Result<Arc<Graph>, String> {
     let g = Arc::new(Graph::new(&park::load(&park_id)?));
     graph.set(Some((park_id, g.clone())));
     Ok(g)
+}
+
+/// The places to walk to in park `park_id` with the ways to them from
+/// its visitor centre; none when its file has no visitor centre.
+#[tauri::command]
+fn places(park_id: String, graph: State<OpenGraph>) -> Result<Option<Places>, String> {
+    let park = park::load(&park_id)?;
+    Ok(places::find(&park, &*graph_of(&graph, park_id)?))
 }
 
 /// Joins a step's points along the trails of park `park_id`; points
@@ -370,6 +380,7 @@ pub fn run() {
             load_park,
             ground_info,
             ground_picture,
+            places,
             route,
             match_stroke,
             read_gpx,

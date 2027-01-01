@@ -10,6 +10,7 @@ Work in progress: parks, the hand-drawn map, drawing trips and exporting picture
 
 - Search OpenStreetMap for a park by name, download its trails, lakes, rivers and roads, and keep it offline on your Mac
 - See the park as a hand-drawn crayon map that looks the same every time it opens and redraws crisply as you zoom
+- Browse a park's waymarked routes by number; a park without them lists its overlooks, canyons and rocks by how far each is on foot from the visitor centre, numbered on the map
 - Draw a day's trip as numbered steps with notes and named pins: trace a walk or click points along it and it snaps to the trails; click where a drive ends for a dashed line; undo with ⌘Z, and trips save as you draw
 - Import a walk from an Apple Watch track (GPX), split a walk in two where you click its line, rub part of it out, or trace part of it again
 - Export the trip as a picture with the steps listed beside the map: PNG at twice the size, SVG with its fonts inside, or copy it to paste into WeChat; export the trip file with its park for the travel-guide site

@@ -509,6 +509,8 @@ fn download_query([w, s, e, n]: [f64; 4]) -> String {
   way["natural"="water"];
   way["waterway"];
   node["tourism"="viewpoint"];
+  node["natural"="peak"]["name"];
+  nwr["tourism"="information"]["information"~"^(office|visitor_centre)$"];
   nwr["man_made"="tower"];
   nwr["amenity"="parking"];
 )->.a;
@@ -572,7 +574,11 @@ pub fn simplify(osm_id: &str, name: &str, bbox: [f64; 4], raw: &Value, fetched_a
             continue;
         };
         let tag = |k: &str| tags.get(k).and_then(Value::as_str);
-        let is_place = tag("tourism") == Some("viewpoint")
+        // Places to walk to and from: what a park's own map lists when
+        // its trails have no names, a named rock among them, and the
+        // visitor centre the distances are measured from.
+        let is_place = matches!(tag("tourism"), Some("viewpoint" | "information"))
+            || (tag("natural") == Some("peak") && tag("name").is_some())
             || tag("man_made") == Some("tower")
             || tag("amenity") == Some("parking");
         match e["type"].as_str() {
@@ -780,6 +786,11 @@ mod tests {
                              {"type": "way", "ref": 21, "role": "outer"},
                              {"type": "way", "ref": 22, "role": "inner"}]},
                 {"type": "node", "id": 140, "lon": -86.2, "lat": 39.2, "tags": {"tourism": "viewpoint"}},
+                {"type": "node", "id": 141, "lon": -86.21, "lat": 39.2,
+                 "tags": {"natural": "peak", "name": "Weed Patch Hill"}},
+                {"type": "node", "id": 142, "lon": -86.22, "lat": 39.2, "tags": {"natural": "peak"}},
+                {"type": "node", "id": 143, "lon": -86.23, "lat": 39.2,
+                 "tags": {"tourism": "information", "information": "office", "name": "Nature Center"}},
                 node(100, -86.25, 39.17), node(101, -86.24, 39.16), node(102, -86.23, 39.16),
                 node(103, -86.22, 39.16), node(104, -86.21, 39.16),
                 node(110, 0.0, 0.0), node(111, 1.0, 0.0), node(112, 0.0, 1.0),
@@ -862,6 +873,14 @@ mod tests {
             find(&p, "node/140")[0]["geometry"]["coordinates"],
             json!([-86.2, 39.2])
         );
+        // A named peak is a place to walk to, a visitor centre one to
+        // start from; a peak with no name is neither.
+        assert_eq!(find(&p, "node/141")[0]["properties"]["natural"], "peak");
+        assert_eq!(
+            find(&p, "node/143")[0]["properties"]["tourism"],
+            "information"
+        );
+        assert!(find(&p, "node/142").is_empty());
     }
 
     #[test]
