@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -23,9 +23,13 @@ const OVERPASS_URLS: &[&str] = &[
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     "https://lz4.overpass-api.de/api/interpreter",
 ];
-/// Seconds to wait before going round the servers again when none of
-/// them answered: about a minute in all.
+/// Seconds to wait before going round the busy servers again when
+/// none of them answered: about a minute in all.
 const RETRY_WAITS: &[u64] = &[2, 4, 8, 16, 32];
+/// No server is asked once a download has taken this long. One that
+/// accepts the query and never answers holds it for three minutes, so
+/// the servers could otherwise keep a download going for half an hour.
+const DOWNLOAD_BUDGET: Duration = Duration::from_secs(300);
 /// Searching by name worldwide takes Overpass over a minute (often a
 /// timeout), so search goes to Nominatim (then Photon); downloads stay
 /// on Overpass.
@@ -169,6 +173,7 @@ pub fn load(id: &str) -> Result<Park, String> {
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
+        .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(180))
         .build()
         .map_err(|e| e.to_string())
@@ -377,41 +382,74 @@ async fn sleep(d: Duration) {
 async fn overpass(
     client: &reqwest::Client,
     query: &str,
+    deadline: Instant,
     progress: &impl Fn(Progress),
 ) -> Result<Value, String> {
-    ask_until_answered(client, OVERPASS_URLS, RETRY_WAITS, query, progress).await
+    ask_until_answered(
+        client,
+        OVERPASS_URLS,
+        RETRY_WAITS,
+        deadline,
+        query,
+        progress,
+    )
+    .await
 }
 
-/// Asks each server in turn until one answers. When none does, waits
-/// `waits[0]` seconds and goes round again, then `waits[1]`, and so on.
+/// Asks each server in turn until one answers. A busy server may have
+/// room a moment later: when none answers, waits `waits[0]` seconds
+/// and goes round the busy ones again, then `waits[1]`, and so on. A
+/// server that fails any other way (no connection, an error page, a
+/// query it could not finish) would fail the same way a moment later
+/// and is not asked twice. No ask or wait starts after `deadline`.
 async fn ask_until_answered(
     client: &reqwest::Client,
     servers: &[&str],
     waits: &[u64],
+    deadline: Instant,
     query: &str,
     progress: &impl Fn(Progress),
 ) -> Result<Value, String> {
-    let mut last = String::from(BUSY);
-    let rounds = waits.len() as u32 + 1;
-    for attempt in 1..=rounds {
-        if attempt > 1 {
-            let seconds = waits[attempt as usize - 2];
-            progress(Progress::Waiting { seconds, attempt });
-            sleep(Duration::from_secs(seconds)).await;
-        }
-        for url in servers {
+    const LATE: &str = "下载太久还没成功，已经停下";
+    let mut last = String::new();
+    let mut busy = servers.to_vec();
+    let mut attempt = 1;
+    let why = 'rounds: loop {
+        let mut still_busy = vec![];
+        for url in busy {
+            if Instant::now() >= deadline {
+                break 'rounds LATE.to_string();
+            }
             let server = host(url).to_string();
             progress(Progress::Trying { server, attempt });
             match ask(client, url, query).await {
                 Ok(v) => return Ok(v),
-                Err(e) => last = format!("{}：{e}", host(url)),
+                Err(e) => {
+                    if e == BUSY {
+                        still_busy.push(url);
+                    }
+                    last = format!("最后一次：{}：{e}", host(url));
+                }
             }
         }
-    }
-    Err(format!(
-        "{} 台 OpenStreetMap 服务器试了 {rounds} 轮都没下载成功，请过一会儿再试。最后一次：{last}",
-        servers.len()
-    ))
+        busy = still_busy;
+        let wait = waits.get(attempt as usize - 1).filter(|_| !busy.is_empty());
+        let Some(&seconds) = wait else {
+            let rounds = match attempt {
+                1 => String::new(),
+                n => format!("试了 {n} 轮"),
+            };
+            let n = servers.len();
+            break format!("{n} 台 OpenStreetMap 服务器{rounds}都没下载成功");
+        };
+        if Instant::now() + Duration::from_secs(seconds) >= deadline {
+            break LATE.to_string();
+        }
+        attempt += 1;
+        progress(Progress::Waiting { seconds, attempt });
+        sleep(Duration::from_secs(seconds)).await;
+    };
+    Err(format!("{why}，请过一会儿再试。{last}"))
 }
 
 /// Downloads a park (new or again) and replaces its cached file only
@@ -423,9 +461,11 @@ pub async fn download(osm_id: &str, progress: impl Fn(Progress)) -> Result<ParkS
         return Err(format!("无效的 OSM id：{osm_id}"));
     }
     let client = client()?;
+    let deadline = Instant::now() + DOWNLOAD_BUDGET;
     let head = overpass(
         &client,
         &format!("[out:json][timeout:30];{kind}({num});out tags bb;"),
+        deadline,
         &progress,
     )
     .await?;
@@ -438,7 +478,7 @@ pub async fn download(osm_id: &str, progress: impl Fn(Progress)) -> Result<ParkS
     let name = el["tags"]["name"].as_str().unwrap_or(osm_id).to_string();
 
     let query = download_query(expand(bbox, MARGIN_M));
-    let raw = overpass(&client, &query, &progress).await?;
+    let raw = overpass(&client, &query, deadline, &progress).await?;
     let park = simplify(osm_id, &name, bbox, &raw, store::now_iso());
     if !park.features.iter().any(is_trail) {
         return Err("下载的数据里没有步道，保留原来的数据".into());
@@ -1051,41 +1091,143 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn goes_round_the_servers_again_after_each_wait() {
-        // Nothing listens on port 9 here, so every ask fails at once.
-        let servers = ["http://127.0.0.1:9/a", "http://127.0.0.1:9/b"];
+    /// A server on this machine that answers every request with
+    /// `status` and `body`, and its address.
+    fn serve(status: &'static str, body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                // The request is short enough to arrive in one read.
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    /// What `ask_until_answered` returns and reports for `servers`.
+    async fn asked(
+        servers: &[&str],
+        waits: &[u64],
+        budget: Duration,
+    ) -> (Result<Value, String>, Vec<Progress>) {
         let heard = std::sync::Mutex::new(vec![]);
-        let err = ask_until_answered(&client().unwrap(), &servers, &[0, 0], "q", &|p| {
+        let deadline = Instant::now() + budget;
+        let result = ask_until_answered(&client().unwrap(), servers, waits, deadline, "q", &|p| {
             heard.lock().unwrap().push(p)
         })
-        .await
-        .unwrap_err();
-        let trying = |attempt| Progress::Trying {
-            server: "127.0.0.1:9".into(),
+        .await;
+        (result, heard.into_inner().unwrap())
+    }
+
+    fn trying(url: &str, attempt: u32) -> Progress {
+        Progress::Trying {
+            server: host(url).into(),
             attempt,
-        };
+        }
+    }
+
+    const LONG: Duration = Duration::from_secs(60);
+
+    #[tokio::test]
+    async fn goes_round_busy_servers_again_after_each_wait() {
+        let (a, b) = (serve("503 Busy", ""), serve("429 Slow Down", ""));
+        let (result, heard) = asked(&[&a, &b], &[0, 0], LONG).await;
         let waiting = |attempt| Progress::Waiting {
             seconds: 0,
             attempt,
         };
         assert_eq!(
-            heard.into_inner().unwrap(),
+            heard,
             [
-                trying(1),
-                trying(1),
+                trying(&a, 1),
+                trying(&b, 1),
                 waiting(2),
-                trying(2),
-                trying(2),
+                trying(&a, 2),
+                trying(&b, 2),
                 waiting(3),
-                trying(3),
-                trying(3),
+                trying(&a, 3),
+                trying(&b, 3),
             ]
         );
+        let err = result.unwrap_err();
         assert!(
-            err.starts_with("2 台 OpenStreetMap 服务器试了 3 轮"),
+            err.starts_with("2 台 OpenStreetMap 服务器试了 3 轮都没下载成功，请过一会儿再试。"),
             "{err}"
         );
+        assert!(
+            err.ends_with(&format!("最后一次：{}：{BUSY}", host(&b))),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn does_not_ask_twice_a_server_that_is_not_just_busy() {
+        // Nothing listens on port 9 here; the second answers with an
+        // error page, the third is only busy.
+        let dead = "http://127.0.0.1:9/";
+        let broken = serve("200 OK", "<html>runtime error</html>");
+        let busy = serve("503 Busy", "");
+        let (result, heard) = asked(&[dead, &broken, &busy], &[0, 0], LONG).await;
+        let mut expected = vec![trying(dead, 1), trying(&broken, 1), trying(&busy, 1)];
+        for attempt in [2, 3] {
+            expected.push(Progress::Waiting {
+                seconds: 0,
+                attempt,
+            });
+            expected.push(trying(&busy, attempt));
+        }
+        assert_eq!(heard, expected);
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn reports_at_once_when_no_server_is_just_busy() {
+        let dead = ["http://127.0.0.1:9/a", "http://127.0.0.1:9/b"];
+        // The waits would take an hour if they were made.
+        let (result, heard) = asked(&dead, &[3600], LONG).await;
+        assert_eq!(heard, [trying(dead[0], 1), trying(dead[1], 1)]);
+        let err = result.unwrap_err();
+        assert!(
+            err.starts_with(
+                "2 台 OpenStreetMap 服务器都没下载成功，请过一会儿再试。最后一次：127.0.0.1:9：网络请求失败"
+            ),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn answers_from_the_first_server_that_can() {
+        let busy = serve("503 Busy", "");
+        let good = serve("200 OK", r#"{"elements": [{"id": 7}]}"#);
+        let never = "http://127.0.0.1:9/";
+        let (result, heard) = asked(&[&busy, &good, never], &[0], LONG).await;
+        assert_eq!(result.unwrap()["elements"][0]["id"], 7);
+        assert_eq!(heard, [trying(&busy, 1), trying(&good, 1)]);
+    }
+
+    #[tokio::test]
+    async fn stops_when_the_download_has_taken_too_long() {
+        let busy = serve("503 Busy", "");
+        // Out of time before the first ask: no server is asked.
+        let (result, heard) = asked(&[&busy], &[0], Duration::ZERO).await;
+        assert_eq!(heard, []);
+        assert_eq!(
+            result.unwrap_err(),
+            "下载太久还没成功，已经停下，请过一会儿再试。"
+        );
+        // A wait that would end after the time is up is not started.
+        let (result, heard) = asked(&[&busy], &[3600], LONG).await;
+        assert_eq!(heard, [trying(&busy, 1)]);
+        let err = result.unwrap_err();
+        assert!(err.starts_with("下载太久还没成功，已经停下，"), "{err}");
+        assert!(err.ends_with(BUSY), "{err}");
     }
 
     /// Talks to Nominatim and Overpass and writes the park file into
