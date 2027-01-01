@@ -7,9 +7,8 @@ import { day, km, shortPark, type ParkSummary, type TripEntry } from "../api";
 import type { Parks } from "../hooks/useParks";
 import { useRecent } from "../hooks/useRecent";
 import { useTrips } from "../hooks/useTrips";
-import { Button, Icon, ui, type IconName } from "../ui";
+import { Button, Icon, table, ui, type IconName } from "../ui";
 import { colors, layout, shadows } from "../tokens.stylex";
-import { DownloadStatus } from "./DownloadStatus";
 import { NewTrip } from "./NewTrip";
 import { ParkSearchForm, ParkSearchResults, useParkSearch } from "./ParkSearch";
 import { ParkTable } from "./ParkTable";
@@ -111,11 +110,8 @@ const styles = stylex.create({
     alignItems: "baseline",
     gap: 10,
   },
-  // The toolbar's title and its counts, one line, close in size.
+  // The toolbar's title: the page's name alone.
   h1: { margin: 0, fontSize: 15, fontWeight: 700, whiteSpace: "nowrap" },
-  barHeading: { gap: 8 },
-  barMeta: { fontSize: 13 },
-  meta: { fontSize: 12, color: colors.muted, whiteSpace: "nowrap" },
   body: {
     flexGrow: 1,
     flexShrink: 1,
@@ -142,9 +138,11 @@ const styles = stylex.create({
     borderRadius: 12,
     color: colors.muted,
   },
+  // 概览's newest trips: one row of cards.
   trips: {
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+    // As many columns as OVERVIEW_TRIPS.
+    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
     gap: 12,
   },
   trip: {
@@ -180,41 +178,29 @@ const styles = stylex.create({
   tripSummary: { fontSize: 12, fontWeight: 600, color: colors.accentText },
   badTrip: { display: "flex", flexDirection: "column", gap: 4, paddingBlock: 12, paddingInline: 14, minWidth: 0 },
   file: { fontSize: 12, color: colors.muted, overflowWrap: "anywhere" },
-  parks: { listStyle: "none", margin: 0, padding: 0, overflow: "hidden", boxShadow: shadows.raised },
   // The downloaded parks, under a heading of their own while search results sit above them.
   owned: { display: "flex", flexDirection: "column", gap: 8 },
   ownedLabel: { paddingInline: 8, fontSize: 12, fontWeight: 600, color: colors.muted },
-  park: {
-    display: "flex",
-    flexWrap: "wrap",
+  // 全部 beside a section's heading: goes to the page that lists them all.
+  more: {
+    display: "inline-flex",
     alignItems: "center",
-    columnGap: 12,
-    rowGap: 6,
-    minHeight: 44,
-    paddingBlock: 6,
-    paddingLeft: 14,
-    paddingRight: 6,
-    borderBottomWidth: { default: 1, ":last-child": 0 },
-    borderBottomStyle: "solid",
-    borderBottomColor: colors.surface2,
-  },
-  parkName: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: "200px",
-    minWidth: 0,
+    gap: 2,
     padding: 0,
     borderWidth: 0,
-    textAlign: "left",
-    fontWeight: 600,
+    fontSize: 13,
     backgroundColor: "transparent",
-    color: { default: colors.text, ":hover": colors.accentText },
+    color: { default: colors.muted, ":hover": colors.accentText },
     cursor: "pointer",
   },
-  parkMeta: { fontSize: 12, color: colors.muted, whiteSpace: "nowrap" },
-  parkCount: { minWidth: 56, textAlign: "right" },
-  status: { flexBasis: "100%", paddingRight: 8, paddingBottom: 4 },
+  moreChevron: { display: "flex", transform: "rotate(-90deg)" },
+  // A column heading of 概览's park table, which does not sort.
+  colHead: { fontSize: 12, fontWeight: 600, color: colors.muted },
 });
+
+/** How many of the newest trips and of the parks visited last 概览 shows. */
+const OVERVIEW_TRIPS = 3;
+const OVERVIEW_PARKS = 6;
 
 /** Where the home page remembers that 最近打开 is folded. */
 const RECENT_FOLDED = "recentFolded";
@@ -277,43 +263,6 @@ function TripCard({ entry, latest, onOpen }: { entry: TripEntry; latest: boolean
   );
 }
 
-function ParkRow({
-  park,
-  trips,
-  parks,
-  onOpen,
-}: {
-  park: ParkSummary;
-  trips: number;
-  parks: Parks;
-  onOpen: (p: ParkSummary) => void;
-}) {
-  const dl = parks.downloads[park.osmId];
-  return (
-    <li {...stylex.props(styles.park)}>
-      <button type="button" onClick={() => onOpen(park)} {...stylex.props(styles.parkName)}>
-        {park.name}
-      </button>
-      <span {...stylex.props(styles.parkMeta)}>OSM 数据 {day(park.osmBase)}</span>
-      <span {...stylex.props(styles.parkMeta, styles.parkCount)}>{trips ? `${trips} 次出行` : "没去过"}</span>
-      <Button
-        variant="ghost"
-        aria-label={`重新下载 ${park.name}`}
-        title="重新下载"
-        disabled={!!dl && !dl.error}
-        onClick={() => parks.download(park.osmId, park.name)}
-      >
-        <Icon name="refresh" />
-      </Button>
-      {dl && (
-        <div {...stylex.props(styles.status)}>
-          <DownloadStatus download={dl} />
-        </div>
-      )}
-    </li>
-  );
-}
-
 export function Home({
   parks,
   section,
@@ -358,8 +307,9 @@ export function Home({
       新建出行
     </Button>
   );
-  // 概览 shows trips as cards and parks as a plain list; 出行 and 公园 show the
-  // same things as sortable tables with more columns.
+  // 概览 shows the newest trips as cards and the parks visited last in a
+  // short table, each with a link to the page that lists them all; 出行
+  // and 公园 show them all as sortable tables with more columns.
   const tripList = (table: boolean) => (
     <>
       {listError && <p {...stylex.props(ui.error)}>读不到出行列表：{listError}</p>}
@@ -371,7 +321,7 @@ export function Home({
         <TripTable trips={trips} onOpen={open} />
       ) : (
         <div {...stylex.props(styles.trips)}>
-          {trips.map((t) => (
+          {trips.slice(0, OVERVIEW_TRIPS).map((t) => (
             <TripCard key={t.file} entry={t} latest={!("error" in t) && t.id === latest} onOpen={open} />
           ))}
         </div>
@@ -380,7 +330,7 @@ export function Home({
   );
   const visits = new Map<string, number>();
   for (const t of good) visits.set(t.parkId, (visits.get(t.parkId) ?? 0) + 1);
-  const parkList = (table: boolean) => (
+  const parkList = (
     <>
       <ParkSearchResults search={search} parks={parks} />
       <div {...stylex.props(styles.owned)}>
@@ -390,23 +340,63 @@ export function Home({
         {parks.listError && <p {...stylex.props(ui.error)}>读不到公园列表：{parks.listError}</p>}
         {noParks ? (
           <div {...stylex.props(styles.empty)}>还没有下载公园。用上面的搜索找一个。</div>
-        ) : table ? (
-          <ParkTable parks={parks} visits={visits} onOpen={onOpenPark} />
         ) : (
-          <ul aria-label="已下载的公园" {...stylex.props(ui.card, styles.parks)}>
-            {parks.parks.map((p) => (
-              <ParkRow key={p.id} park={p} trips={visits.get(p.id) ?? 0} parks={parks} onOpen={onOpenPark} />
-            ))}
-          </ul>
+          <ParkTable parks={parks} visits={visits} onOpen={onOpenPark} />
         )}
       </div>
     </>
   );
-  const toolbar = (title: string, meta: string, right: ReactNode) => (
+  // The parks visited last, then those never visited, by name.
+  const lastVisit = new Map<string, string>();
+  for (const t of good) if (t.date > (lastVisit.get(t.parkId) ?? "")) lastVisit.set(t.parkId, t.date);
+  const parksVisitedLast = [...parks.parks]
+    .sort(
+      (a, b) => (lastVisit.get(b.id) ?? "").localeCompare(lastVisit.get(a.id) ?? "") || a.name.localeCompare(b.name),
+    )
+    .slice(0, OVERVIEW_PARKS);
+  const overviewParks = noParks ? (
+    <div {...stylex.props(styles.empty)}>还没有下载公园。到「公园」里搜索一个。</div>
+  ) : (
+    <div {...stylex.props(table.frame)}>
+      <table aria-label="最近去过的公园" {...stylex.props(table.table)}>
+        <thead>
+          <tr>
+            <th {...stylex.props(table.th, styles.colHead)}>公园</th>
+            <th {...stylex.props(table.th, table.num, styles.colHead)}>出行</th>
+            <th {...stylex.props(table.th, styles.colHead)}>OSM 数据</th>
+          </tr>
+        </thead>
+        <tbody>
+          {parksVisitedLast.map((p) => {
+            const n = visits.get(p.id) ?? 0;
+            return (
+              <tr key={p.id} onClick={() => onOpenPark(p)} {...stylex.props(table.row)}>
+                <td {...stylex.props(table.td, table.wide)}>
+                  <button type="button" title={p.name} {...stylex.props(table.name)}>
+                    {p.name}
+                  </button>
+                </td>
+                <td {...stylex.props(table.td, table.num, !n && table.muted)}>{n ? `${n} 次` : "—"}</td>
+                <td {...stylex.props(table.td, table.muted)}>{day(p.osmBase)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+  const more = (label: string, to: Section) => (
+    <button type="button" onClick={() => onSection(to)} {...stylex.props(styles.more)}>
+      {label}
+      <span {...stylex.props(styles.moreChevron)}>
+        <Icon name="chevron" size={12} />
+      </span>
+    </button>
+  );
+  const toolbar = (title: string, right: ReactNode) => (
     <header data-tauri-drag-region {...stylex.props(styles.bar)}>
-      <div {...stylex.props(styles.heading, styles.barHeading)}>
+      <div {...stylex.props(styles.heading)}>
         <h1 {...stylex.props(styles.h1)}>{title}</h1>
-        {meta && <span {...stylex.props(styles.meta, styles.barMeta)}>{meta}</span>}
       </div>
       {right}
     </header>
@@ -467,16 +457,16 @@ export function Home({
       <main {...stylex.props(styles.pane)}>
         {section === "all" && (
           <>
-            {toolbar("概览", `${good.length} 次出行 · ${parks.parks.length} 个公园`, newTrip)}
+            {toolbar("概览", newTrip)}
             <div {...stylex.props(styles.body, styles.bodyAll)}>
               <section aria-labelledby="home-trips" {...stylex.props(styles.section)}>
                 <div {...stylex.props(styles.sectionHead)}>
                   <div {...stylex.props(styles.heading)}>
                     <h2 id="home-trips" {...stylex.props(styles.h2)}>
-                      出行
+                      最近出行
                     </h2>
-                    {good.length > 0 && <span {...stylex.props(styles.meta)}>最新在前</span>}
                   </div>
+                  {good.length > 0 && more(`全部 ${good.length} 次`, "trips")}
                 </div>
                 {tripList(false)}
               </section>
@@ -487,23 +477,23 @@ export function Home({
                       公园
                     </h2>
                   </div>
-                  <ParkSearchForm search={search} />
+                  {!noParks && more(`全部 ${parks.parks.length} 个`, "parks")}
                 </div>
-                {parkList(false)}
+                {overviewParks}
               </section>
             </div>
           </>
         )}
         {section === "trips" && (
           <>
-            {toolbar("出行", good.length > 0 ? `${good.length} 次` : "", newTrip)}
+            {toolbar("出行", newTrip)}
             <div {...stylex.props(styles.body)}>{tripList(true)}</div>
           </>
         )}
         {section === "parks" && (
           <>
-            {toolbar("公园", `已下载 ${parks.parks.length} 个`, <ParkSearchForm search={search} />)}
-            <div {...stylex.props(styles.body)}>{parkList(true)}</div>
+            {toolbar("公园", <ParkSearchForm search={search} />)}
+            <div {...stylex.props(styles.body)}>{parkList}</div>
           </>
         )}
       </main>
