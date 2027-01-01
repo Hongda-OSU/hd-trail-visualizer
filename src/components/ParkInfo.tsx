@@ -19,7 +19,8 @@ const styles = stylex.create({
     overflowY: "auto",
     display: "flex",
     flexDirection: "column",
-    gap: 20,
+    // Room above each heading, so the figures, the routes and the trips read as three groups.
+    gap: 32,
     paddingBlock: 20,
     paddingInline: 12,
     backgroundColor: colors.bar,
@@ -52,7 +53,8 @@ const styles = stylex.create({
     color: { default: colors.text, ":hover": colors.accentText },
     backgroundColor: { default: "transparent", ":hover": colors.hover },
   },
-  trip: { cursor: "pointer" },
+  // A trip opens on a click: under the pointer its title turns orange, with no fill behind the row.
+  trip: { backgroundColor: "transparent", cursor: "pointer" },
   // A route is not a button: its row stays as it is under the pointer,
   // which turns into a hand (the user's choice) as the route lights up.
   route: { color: colors.text, backgroundColor: "transparent", cursor: "pointer" },
