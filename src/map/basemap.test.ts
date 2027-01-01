@@ -271,10 +271,15 @@ describe("a picture of the ground", () => {
 });
 
 describe("trail names and hit testing", () => {
-  it("names a trail by its route, else by its own name", () => {
-    expect(trailName(park, "way/10")).toBe("Trail 8");
+  it("names a trail by its route's label and name, else by its own name", () => {
+    expect(trailName(park, "way/10")).toBe("Trail 8 · HHC Trail");
     expect(trailName(park, "way/11")).toBe("Discovery Trail");
     expect(trailName(park, "way/99")).toBeNull();
+  });
+
+  it("names a trail on two routes by both, one to a line", () => {
+    const shared: Park = { ...park, routes: [...park.routes, { ref: "9", name: "Trail 9", wayIds: ["way/10"] }] };
+    expect(trailName(shared, "way/10")).toBe("Trail 8 · HHC Trail\nTrail 9");
   });
 
   it("finds the nearest trail within reach", () => {

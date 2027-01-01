@@ -111,11 +111,21 @@ export function routeLabel(r: Route): string | null {
   return r.name;
 }
 
-/** What to call a trail on hover: its routes' labels, else its own name. */
+/** A route's label and, where it has another name of its own, that too: "Trail 8 · HHC Trail". */
+function routeTitle(r: Route): string | null {
+  const label = routeLabel(r);
+  return label && r.name && r.name !== label ? `${label} · ${r.name}` : label;
+}
+
+/**
+ * What to call a trail on hover: its routes, one to a line, each by the
+ * label the map writes and its name, so it can be found in a list of
+ * names; else the trail's own name.
+ */
 export function trailName(park: Park, id: string): string | null {
-  const labels = park.routes.filter((r) => r.wayIds.includes(id)).map(routeLabel);
-  const named = labels.filter((l): l is string => !!l);
-  if (named.length) return [...new Set(named)].join(" · ");
+  const titles = park.routes.filter((r) => r.wayIds.includes(id)).map(routeTitle);
+  const named = titles.filter((t): t is string => !!t);
+  if (named.length) return [...new Set(named)].join("\n");
   return park.features.find((f) => f.id === id)?.properties.name ?? null;
 }
 
