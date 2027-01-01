@@ -1,7 +1,7 @@
 // A trip over its park's map, open for editing: trace walks or place
-// points, drag them, add, split, rub out and delete steps, add pins,
-// write notes, undo, change its title or date from its title in the
-// toolbar; and from there, its export page.
+// points, drag them, add, split, rub out and delete steps, add pins and
+// photos, write notes, undo, change its title or date from its title in
+// the toolbar; and from there, its export page.
 // It saves itself, and asks first when going back, closing the window
 // or quitting would lose something.
 import { useEffect, useMemo, useState } from "react";
@@ -9,10 +9,13 @@ import * as stylex from "@stylexjs/stylex";
 import { api, errorText, osmIdOf } from "../api";
 import type { Parks } from "../hooks/useParks";
 import { useLook } from "../hooks/useLook";
+import { usePhotoPictures } from "../hooks/usePhotoPictures";
 import { useTripEditor } from "../hooks/useTripEditor";
 import { finishedSteps } from "../map/export";
-import type { LngLat, Park, Pin } from "../map/types";
+import { parkFrame } from "../map/projection";
+import type { LngLat, Park } from "../map/types";
 import { canPlace, canTrace, drawable } from "../tripEdit";
+import { placed } from "../tripPhotos";
 import { Button, Dialog, Icon, ui } from "../ui";
 import { DownloadStatus } from "./DownloadStatus";
 import { ExportView } from "./ExportView";
@@ -41,7 +44,7 @@ const styles = stylex.create({
   lost: { margin: 0, lineHeight: 1.5 },
 });
 
-/** How long pins must stay as they are before the map draws them again, so typing a name redraws once. */
+/** How long pins and photos must stay as they are before the map draws them again, so typing a name redraws once. */
 const PIN_REDRAW_MS = 300;
 
 export function TripView({
@@ -122,15 +125,29 @@ export function TripView({
   const picking = editor.splitting || editor.erasing || editor.redrawing;
   const movable = !picking && current && canPlace(current) && !canTrace(current) ? current : undefined;
   const pin = editor.pins.find((p) => p.id === editor.selectedPin);
+  const photo = editor.photos.find((p) => p.id === editor.selectedPhoto);
+  // A photo with no place yet follows the pointer until a click gives it one.
+  const unplaced = photo && !placed(photo) ? photo : undefined;
+  // Where the selected pin is, or where the selected photo was taken: a dot to drag.
+  const spot = pin?.lngLat ?? photo?.lngLat;
   const handles = useMemo<Handle[]>(() => {
-    if (pin) return [{ at: pin.lngLat, color: look.ink }];
+    if (spot) return [{ at: spot, color: look.ink }];
     return movable?.points.map((at) => ({ at, color: look[movable.mode].stroke })) ?? [];
-  }, [movable, pin, look]);
-  const { dragPoint, dragPin } = editor;
+  }, [movable, spot, look]);
+  const frame = useMemo(() => park && parkFrame(park.bbox), [park]);
+  // A photo's place stays on the map: past its edges nothing is drawn.
+  const onMap = useMemo(
+    () =>
+      ([lng, lat]: LngLat): LngLat =>
+        frame ? [Math.max(frame[0], Math.min(frame[2], lng)), Math.max(frame[1], Math.min(frame[3], lat))] : [lng, lat],
+    [frame],
+  );
+  const { dragPoint, dragPin, dragPhotoPlace, placePhoto } = editor;
   const onDragHandle = useMemo(() => {
     if (pin) return (_: number, at: LngLat, _snapM: number, done: boolean) => dragPin(at, done);
+    if (photo) return (_: number, at: LngLat, _snapM: number, done: boolean) => dragPhotoPlace(onMap(at), done);
     return movable && dragPoint;
-  }, [movable, pin, dragPoint, dragPin]);
+  }, [movable, pin, photo, dragPoint, dragPin, dragPhotoPlace, onMap]);
   // Other steps without a line yet show their placed points as dots, and
   // so does a placed walk being rubbed out; the map shows a stroke itself
   // until its line is drawn.
@@ -143,24 +160,33 @@ export function TripView({
     [steps, movable, rubbing, look],
   );
   let onPick;
-  if (editor.placingPin) onPick = editor.addPin;
+  if (unplaced) onPick = (at: LngLat) => placePhoto(onMap(at));
+  else if (editor.placingPin) onPick = editor.addPin;
   else if (editor.splitting) onPick = editor.splitAt;
   else if (!picking && current && canPlace(current)) onPick = editor.addPoint;
   let onStroke;
   if (editor.redrawing) onStroke = editor.redrawAlong;
   else if (!picking && current && canTrace(current)) onStroke = editor.addStroke;
 
-  // The map draws pins a moment after they change; a dragged pin's ring
-  // follows the pointer meanwhile.
-  const [drawnPins, setDrawnPins] = useState<Pin[] | null>(null);
+  // The map draws pins and photos a moment after they change; a dragged
+  // pin's ring follows the pointer meanwhile, and a stamp stays where it
+  // was dropped.
+  const live = editor.drawing;
+  const [pins, photos] = [live?.pins, live?.photos];
+  const [settled, setSettled] = useState<{ pins: typeof pins; photos: typeof photos } | null>(null);
   useEffect(() => {
-    const timer = setTimeout(() => setDrawnPins(editor.pins), PIN_REDRAW_MS);
+    const timer = setTimeout(() => setSettled({ pins, photos }), PIN_REDRAW_MS);
     return () => clearTimeout(timer);
-  }, [editor.pins]);
+  }, [pins, photos]);
   const drawing = useMemo(
-    () => editor.drawing && { ...editor.drawing, pins: drawnPins ?? editor.pins },
-    [editor.drawing, drawnPins, editor.pins],
+    () => live && { ...live, pins: settled?.pins ?? live.pins, photos: settled ? settled.photos : live.photos },
+    [live, settled],
   );
+
+  const files = useMemo(() => editor.photos.map((p) => p.file), [editor.photos]);
+  const pictures = usePhotoPictures(trip?.id, files);
+  // A stamp takes a press unless the next click is for something else.
+  const stampsLive = !picking && !editor.placingPin && !unplaced;
 
   const back = async () => {
     if (await flush()) onBack();
@@ -293,7 +319,7 @@ export function TripView({
         </div>
       </header>
       <div {...stylex.props(styles.body)}>
-        {trip && park ? (
+        {trip && park && frame ? (
           <>
             <div {...stylex.props(styles.map)}>
               <MapCanvas
@@ -305,11 +331,16 @@ export function TripView({
                 handles={handles}
                 onDragHandle={onDragHandle}
                 onErase={editor.erasing ? editor.eraseAlong : undefined}
+                pictures={pictures}
+                photo={editor.selectedPhoto}
+                onPhoto={stampsLive ? editor.selectPhoto : undefined}
+                onMoveStamp={stampsLive ? editor.moveStamp : undefined}
+                following={unplaced}
                 credit
               />
               <LookSwitch />
             </div>
-            <StepList editor={editor} />
+            <StepList editor={editor} pictures={pictures} frame={frame} />
           </>
         ) : (
           <div {...stylex.props(mapPage.center)}>{waiting}</div>

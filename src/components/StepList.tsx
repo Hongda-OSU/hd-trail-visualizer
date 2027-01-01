@@ -1,16 +1,20 @@
 // The editor's side panel: the day as a timeline of its steps, each
 // with its number, distance and note, then the pins with their names
-// and notes. The step or pin that is selected opens up, with its note
-// to write, its tools (split a walk, rub part of it out, trace part of
-// it again), how to draw it and, last, a way to delete it. The timeline
+// and notes, then the photos with what is written on their stamps. The
+// step, pin or photo that is selected opens up, with its note to write,
+// its tools (split a walk, rub part of it out, trace part of it again),
+// how to draw it and, last, a way to delete it. The timeline
 // ends in a ring with a plus, the next step to be, beside the ways to
 // add it; at the bottom, what went wrong, if anything did: a trip that
 // saved says nothing. The trip's title and date are in the toolbar.
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { errorText, km } from "../api";
-import type { TripEditor } from "../hooks/useTripEditor";
+import type { Pictures } from "../hooks/usePhotoPictures";
+import type { PhotosAdded, TripEditor } from "../hooks/useTripEditor";
+import type { BBox } from "../map/types";
 import { canPlace, canTrace, drawable, needsRoute, walkMeters, type EditStep } from "../tripEdit";
+import { placed, type EditPhoto } from "../tripPhotos";
 import { canErase } from "../tripErase";
 import { canRedraw } from "../tripRedraw";
 import { canSplit } from "../tripSplit";
@@ -252,7 +256,29 @@ const styles = stylex.create({
   // Taller than the heading's line, it must not push the heading down.
   headAdd: { marginLeft: "auto", marginBlock: -3, alignSelf: "center" },
   waiting: { color: colors.accentText },
+  // Photos have no ring to stand under the others': their pictures start
+  // on the headings' line, and their words on the steps' and pins'.
+  photos: { paddingLeft: 0 },
+  photoRow: { alignItems: "center", gap: 12, paddingBlock: 5 },
+  photoCardRow: { gap: 12 },
+  thumb: {
+    flexGrow: "0",
+    flexShrink: "0",
+    flexBasis: "32px",
+    width: 32,
+    height: 32,
+    borderRadius: 4,
+    objectFit: "cover",
+    backgroundColor: colors.border,
+    boxShadow: `0 0 0 1px color-mix(in srgb, ${colors.text} 28%, transparent)`,
+  },
+  // Beside the picture, which is taller than a ring, the one line to write stands lower.
+  photoText: { paddingTop: 4 },
+  photoHint: { marginLeft: 52 },
   message: { margin: 0, lineHeight: 1.5 },
+  // The files that could not be added, one to a line.
+  failed: { display: "flex", flexDirection: "column", gap: 4, color: colors.muted },
+  fileName: { color: colors.text, overflowWrap: "anywhere" },
   problem: { paddingTop: 8, paddingBottom: 12, paddingInline: 20 },
 });
 
@@ -291,16 +317,37 @@ function hint(editor: TripEditor, s: EditStep, n: number | null): string {
   return "";
 }
 
-export function StepList({ editor }: { editor: TripEditor }) {
-  const { trip, steps, pins, selected, selectedPin } = editor;
+/** What to do with the selected photo. */
+function photoHint(p: EditPhoto): string {
+  if (placed(p)) return "拖动地图上的邮票可以把它挪开，细线还指着拍摄地点；拖动圆点可以改拍摄地点。";
+  if (p.offMap) return "这张照片不是在这张地图上拍的。在地图上点一下要贴它的地方。";
+  return "这张照片里没有位置。在地图上点一下拍它的地方。";
+}
+
+export function StepList({
+  editor,
+  pictures,
+  frame,
+}: {
+  editor: TripEditor;
+  /** The photos' pictures by file, those read so far. */
+  pictures: Pictures;
+  /** The map's edges: a photo taken outside them waits for a place. */
+  frame: BBox;
+}) {
+  const { trip, steps, pins, photos, selected, selectedPin, selectedPhoto } = editor;
   const gpxFile = useRef<HTMLInputElement>(null);
   const [gpxError, setGpxError] = useState<string | null>(null);
-  // A step or pin just added is selected; keep it in view when the panel scrolls.
+  // While the system's window to pick photos is open.
+  const [picking, setPicking] = useState(false);
+  // What the last photos picked came to, when some could not be added, or why none could.
+  const [photoProblem, setPhotoProblem] = useState<PhotosAdded | string | null>(null);
+  // A step, pin or photo just added is selected; keep it in view when the panel scrolls.
   const selectedRow = useRef<HTMLLIElement>(null);
-  useEffect(
-    () => selectedRow.current?.scrollIntoView({ block: "nearest" }),
-    [selected, selectedPin, steps.length, pins.length],
-  );
+  useEffect(() => {
+    // In some browsers scrolling returns a promise, which an effect must not.
+    selectedRow.current?.scrollIntoView({ block: "nearest" });
+  }, [selected, selectedPin, selectedPhoto, steps.length, pins.length, photos.length]);
   // A pin just placed has no name yet: type it.
   const pinName = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -317,6 +364,17 @@ export function StepList({ editor }: { editor: TripEditor }) {
       await editor.importGpx(await file.text());
     } catch (err) {
       setGpxError(errorText(err));
+    }
+  };
+  const addPhotos = async () => {
+    setPicking(true);
+    try {
+      const added = await editor.addPhotos(frame);
+      if (added?.failed.length) setPhotoProblem(added);
+    } catch (err) {
+      setPhotoProblem(errorText(err));
+    } finally {
+      setPicking(false);
     }
   };
   // Numbers follow the map, which numbers the steps that have a line.
@@ -577,6 +635,79 @@ export function StepList({ editor }: { editor: TripEditor }) {
             })}
           </ol>
         </section>
+
+        <section {...stylex.props(styles.section)}>
+          <h2 {...stylex.props(styles.head)}>
+            照片
+            <span {...stylex.props(styles.count)}>{photos.length} 张</span>
+            <button
+              type="button"
+              disabled={picking}
+              onClick={() => void addPhotos()}
+              {...stylex.props(styles.add, styles.headAdd)}
+            >
+              <Icon name="plus" size={13} />
+              照片
+            </button>
+          </h2>
+
+          <ol {...stylex.props(styles.list, styles.photos)}>
+            {photos.map((p, i) => {
+              const on = p.id === selectedPhoto;
+              const src = pictures[p.file];
+              // Until its picture is read, a box of its size.
+              const thumb = src ? (
+                <img src={src} alt="" {...stylex.props(styles.thumb)} />
+              ) : (
+                <span aria-hidden {...stylex.props(styles.thumb)} />
+              );
+              return (
+                <li key={p.id} ref={on ? selectedRow : undefined} {...stylex.props(styles.item)}>
+                  {on ? (
+                    <div {...stylex.props(styles.card)}>
+                      <div {...stylex.props(styles.row, styles.cardRow, styles.photoCardRow)}>
+                        {thumb}
+                        <div {...stylex.props(styles.text, styles.photoText)}>
+                          <input
+                            value={p.caption ?? ""}
+                            placeholder="写一句话"
+                            aria-label="写在邮票上的一句话"
+                            onChange={(e) => editor.setCaption(p.id, e.target.value)}
+                            {...stylex.props(styles.input)}
+                          />
+                        </div>
+                      </div>
+                      <p {...stylex.props(ui.note, styles.hint, styles.hintAlone, styles.photoHint)}>{photoHint(p)}</p>
+                      <div {...stylex.props(styles.foot, styles.photoHint)}>
+                        <button
+                          type="button"
+                          onClick={() => editor.deletePhoto(p.id)}
+                          {...stylex.props(styles.tool, styles.remove)}
+                        >
+                          <Icon name="trash" size={14} />
+                          删除这张照片
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={p.caption?.trim() ? undefined : `第 ${i + 1} 张照片`}
+                      onClick={() => editor.selectPhoto(p.id)}
+                      {...stylex.props(styles.row, styles.pick, styles.photoRow)}
+                    >
+                      {thumb}
+                      <span {...stylex.props(styles.text)}>
+                        {p.caption?.trim() && <span {...stylex.props(styles.title)}>{p.caption}</span>}
+                        {!placed(p) && <span {...stylex.props(styles.sub, styles.waiting)}>还没放到地图上</span>}
+                      </span>
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </section>
       </div>
 
       {problem && <p {...stylex.props(ui.error, styles.problem)}>{problem}</p>}
@@ -590,6 +721,37 @@ export function StepList({ editor }: { editor: TripEditor }) {
             <p {...stylex.props(styles.message)}>{gpxError}。</p>
             <div {...stylex.props(ui.dialogActions)}>
               <Button variant="primary" data-autofocus onClick={() => setGpxError(null)}>
+                好
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+
+      {photoProblem && (
+        <Dialog labelledBy="photo-error-title" onClose={() => setPhotoProblem(null)}>
+          <div {...stylex.props(ui.dialogBody)}>
+            <h2 id="photo-error-title" {...stylex.props(ui.dialogTitle)}>
+              {typeof photoProblem === "string" ? "没能加照片" : `有 ${photoProblem.failed.length} 个文件没加上`}
+            </h2>
+            {typeof photoProblem === "string" ? (
+              <p {...stylex.props(styles.message)}>{photoProblem}。</p>
+            ) : (
+              <div {...stylex.props(styles.failed)}>
+                {photoProblem.failed.map((f, i) => (
+                  <p key={i} {...stylex.props(styles.message)}>
+                    <span {...stylex.props(styles.fileName)}>{f.name}</span>：{f.error}
+                  </p>
+                ))}
+                {photoProblem.added > 0 && (
+                  <p {...stylex.props(styles.message)}>
+                    其他 {photoProblem.added} 张已经{photoProblem.waiting ? "加上" : "贴到地图上"}。
+                  </p>
+                )}
+              </div>
+            )}
+            <div {...stylex.props(ui.dialogActions)}>
+              <Button variant="primary" data-autofocus onClick={() => setPhotoProblem(null)}>
                 好
               </Button>
             </div>

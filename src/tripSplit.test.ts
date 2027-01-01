@@ -123,7 +123,7 @@ describe("splitStep", () => {
     const trip = { steps: [], pins: [] } as unknown as Trip;
     const track = Array.from({ length: 21 }, (_, i) => at(i * 50, 2));
     const halves = splitStep([walk("gpx", track, EAST)], 1, at(620, 5), 20, 2);
-    const saved = toTrip(trip, halves).steps;
+    const saved = toTrip(trip, halves, []).steps;
     expect(saved.map((s) => s.input)).toEqual(["gpx", "gpx"]);
     expect(saved[0].meters + saved[1].meters).toBe(Math.round(lengthOf(EAST)));
     expect(saved[0].points.length + saved[1].points.length).toBe(track.length + 2);

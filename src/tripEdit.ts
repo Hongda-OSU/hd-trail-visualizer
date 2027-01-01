@@ -3,6 +3,7 @@
 // editor asks what nextRoute says and applies the reply with applyRoute.
 import { haversine } from "./map/geometry";
 import type { LngLat, Mode, Pin, Step, Trip } from "./map/types";
+import { savedPhotos, type EditPhoto } from "./tripPhotos";
 
 /** A step as the editor holds it; `key`, `snapM` and `routedFor` are never saved. */
 export interface EditStep extends Step {
@@ -264,9 +265,16 @@ function saved(s: EditStep): Step {
   return step;
 }
 
-/** The trip as it is saved: complete steps only, without editor fields. */
-export function toTrip(trip: Trip, steps: EditStep[]): Trip {
-  return { ...trip, steps: steps.filter(complete).map(saved) };
+/**
+ * The trip as it is saved: complete steps and photos with a place only,
+ * without editor fields. A trip with no photos has no `photos` at all.
+ */
+export function toTrip(trip: Trip, steps: EditStep[], photos: EditPhoto[]): Trip {
+  const out: Trip = { ...trip, steps: steps.filter(complete).map(saved) };
+  const kept = savedPhotos(photos);
+  if (kept.length) out.photos = kept;
+  else delete out.photos;
+  return out;
 }
 
 /** The next free pin id: p1, p2, and so on, as in M0's files. */

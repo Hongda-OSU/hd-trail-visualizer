@@ -4,7 +4,7 @@
 
 A macOS app that draws hiking and driving trips on a hand-drawn map of a park, for travel posts and a travel-guide site.
 
-Work in progress: parks, the hand-drawn map, drawing trips and exporting pictures work; photo stamps and videos come next.
+Work in progress: parks, the hand-drawn map, drawing trips, photo stamps and exporting pictures work; videos come next.
 
 ## Features
 
@@ -13,6 +13,7 @@ Work in progress: parks, the hand-drawn map, drawing trips and exporting picture
 - Browse a park's waymarked routes by number; a park without them lists its overlooks, canyons and rocks by how far each is on foot from the visitor centre, numbered on the map
 - Draw a day's trip as numbered steps with notes and named pins: trace a walk or click points along it and it snaps to the trails; click where a drive ends for a dashed line; undo with ⌘Z, and trips save as you draw
 - Import a walk from an Apple Watch track (GPX), split a walk in two where you click its line, rub part of it out, or trace part of it again
+- Stick photos on the map as postage stamps: each goes beside the place its HEIC or JPEG says it was taken, clear of the route, with a thin line to that place; drag a stamp to move it and write a few words in its bottom margin
 - Export the trip as a picture with the steps listed beside the map: PNG at twice the size, SVG with its fonts inside, or copy it to paste into WeChat; export the trip file with its park for the travel-guide site
 
 ## Tech Stack
@@ -65,6 +66,7 @@ To draw a trip:
 4. To split a walk, select it, click the scissors, then click its line; Esc cancels.
 5. To rub out part of a walk, such as a side path it went into by mistake, select it, click the eraser, then drag over that part or click the end of the side path. The two ends join up along the trails; on a walk of clicked points, the points rubbed out go. Esc stops erasing.
 6. To fix a stretch of a traced or imported walk that took the wrong trail, select it, click the pencil, zoom in, and drag from a point on its line along the trail you walked to another point on its line. The stroke replaces the line between the two points; ending where it began adds a loop. Esc stops redrawing.
+7. To add photos, click the add-photo button in the panel's photo section and pick HEIC or JPEG files. A photo that records where it was taken goes on the map there; one that does not, or that was taken off the map, follows the pointer until you click its place. Click a stamp or its row to select it, drag the stamp to move it, drag the dot to move the place, and write a few words for its bottom margin. The app keeps a small copy of each photo and never changes the original.
 
 To export a trip, click the export button at the top right; it needs at least one finished step. The export page copies the picture to paste into WeChat, saves it as a PNG at twice the size, or saves it as an SVG with its fonts inside, so it looks the same on any computer. Exporting the trip file writes the trip and its park into `trips/` and `parks/` in a folder you pick, laid out like the app's data folder. Save dialogs open in Downloads; Esc goes back to editing. The park file is derived from OpenStreetMap, so share it only under the Open Database License.
 

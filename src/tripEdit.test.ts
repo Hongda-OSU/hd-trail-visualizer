@@ -239,7 +239,7 @@ describe("gpx", () => {
     const steps = addGpx([], 1, track);
     const snapped = applyRoute(steps, 1, track, { path: [A, C, B], meters: 3000, freeRanges: [[1, 2]] });
     expect(complete(snapped[0])).toBe(true);
-    const saved = toTrip(trip, snapped);
+    const saved = toTrip(trip, snapped, []);
     expect(saved.steps).toEqual([
       { mode: "walk", input: "gpx", points: track, path: [A, C, B], meters: 3000, freeRanges: [[1, 2]] },
     ]);
@@ -270,17 +270,17 @@ describe("toTrip", () => {
   it("saves only complete steps, without editor fields or empty notes", () => {
     let steps = setNote(routedWalk(1), 1, "  ");
     steps = addStep(steps, "drive", 2);
-    const saved = toTrip(trip, steps);
+    const saved = toTrip(trip, steps, []);
     expect(saved.steps).toEqual([
       { mode: "walk", input: "points", points: [A, B], path: [A, [-86.23, 39.168], B], meters: 2000 },
     ]);
   });
 
   it("round-trips through fromTrip", () => {
-    const saved = toTrip(trip, setNote(routedWalk(1), 1, "Trail 8"));
+    const saved = toTrip(trip, setNote(routedWalk(1), 1, "Trail 8"), []);
     const reopened = fromTrip(saved);
     expect(reopened.every(complete)).toBe(true);
-    expect(toTrip(trip, reopened)).toEqual(saved);
+    expect(toTrip(trip, reopened, [])).toEqual(saved);
   });
 });
 

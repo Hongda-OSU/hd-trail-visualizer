@@ -41,6 +41,14 @@ export function expandBBox([w, s, e, n]: BBox, m: number): BBox {
   return [w - dlon, s - dlat, e + dlon, n + dlat];
 }
 
+/** How far round a park its download reaches, in metres; its map is drawn out to there. */
+const PARK_MARGIN_M = 500;
+
+/** The frame a park's map is drawn in: its box and the margin downloaded round it. */
+export function parkFrame(bbox: BBox): BBox {
+  return expandBBox(bbox, PARK_MARGIN_M);
+}
+
 /** The frame `makeProjection` draws `width` × `height` px around `center` at `pxPerM`. */
 export function frameAround([lon, lat]: LngLat, width: number, height: number, pxPerM: number): BBox {
   const k = M_PER_DEG * pxPerM;

@@ -2,7 +2,9 @@
 // and pan. Trackpad: pinch zooms, two fingers pan. Mouse: drag pans,
 // or draws a stroke when `onStroke` is given, or rubs out when
 // `onErase` is given, and then pans with Space held; a click without a
-// drag places a point when `onPick` is given; dragging a handle moves it.
+// drag places a point when `onPick` is given; dragging a handle moves
+// it. A photo's stamp is chosen by a click and moved by a drag when
+// `onPhoto` is given.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { select } from "d3-selection";
@@ -10,16 +12,17 @@ import { zoom, zoomIdentity, zoomTransform, type D3ZoomEvent, type ZoomBehavior 
 import { groundMarkup, renderBaseMap, trailName } from "../map/basemap";
 import { spreadDots } from "../map/dots";
 import { TrailIndex } from "../map/hit";
-import { expandBBox, makeProjection } from "../map/projection";
+import { makeProjection, parkFrame } from "../map/projection";
+import { stampEdge, stampMarkup, type Stamp } from "../map/stamps";
 import { isDark } from "../map/styles";
 import { fontFamily } from "../map/svg";
 import type { TripDrawing } from "../map/trip";
-import type { BBox, LngLat, Park } from "../map/types";
+import type { BBox, LngLat, Park, Photo } from "../map/types";
 import { useGround } from "../hooks/useGround";
 import { useLook } from "../hooks/useLook";
+import type { Pictures } from "../hooks/usePhotoPictures";
 import { colors } from "../tokens.stylex";
 
-const DOWNLOAD_MARGIN_M = 500;
 const HOVER_PX = 8;
 const MAX_ZOOM = 4;
 /** A placed point snaps to trails this many pixels away on screen. */
@@ -75,6 +78,13 @@ const DOT_PX = 17;
 const DOT_GAP_PX = 1.5;
 /** The most drawings kept for zooms already shown. */
 const MAX_DRAWINGS = 24;
+/** A stamp's photo shows this many pixels on its longer side at every zoom. */
+const STAMP_PX = 68;
+/** The ring round the chosen stamp stands this far off it, in pixels. */
+const RING_GAP_PX = 3.5;
+/** Where a photo waiting for its place shows, from the pointer, in pixels: clear of the crosshair. */
+const FOLLOW_PX = [44, 58];
+const NO_PICTURES: Pictures = {};
 
 /** The zoom to draw the map at for a zoom on screen, so that shown there its lines are at `INK` of their size. */
 function drawZoom(k: number): number {
@@ -104,7 +114,7 @@ const NUMBER_SCALE = Math.round((NUMBER_SHARE / INK) * 100) / 100;
 /** Whether two trips draw the same, with each line compared by identity. */
 function sameDrawing(a: TripDrawing | undefined, b: TripDrawing | undefined): boolean {
   if (a === b) return true;
-  if (!a || !b || a.pins !== b.pins || a.steps.length !== b.steps.length) return false;
+  if (!a || !b || a.pins !== b.pins || a.photos !== b.photos || a.steps.length !== b.steps.length) return false;
   return a.steps.every((s, i) => {
     const t = b.steps[i];
     return s.mode === t.mode && s.path === t.path && s.freeRanges === t.freeRanges;
@@ -137,6 +147,9 @@ type Box = [number, number, number, number];
 
 /** Whether a pointer event began on a handle. */
 const onHandle = (e: Event) => e.target instanceof Element && !!e.target.closest("[data-handle]");
+/** The stamp a pointer event is on, if any. */
+const stampUnder = (e: { target: EventTarget | null }) =>
+  e.target instanceof Element ? e.target.closest("[data-photo]") : null;
 
 const styles = stylex.create({
   root: {
@@ -206,6 +219,11 @@ export function MapCanvas({
   credit = false,
   highlight,
   trace,
+  pictures = NO_PICTURES,
+  photo,
+  onPhoto,
+  onMoveStamp,
+  following,
 }: {
   park: Park;
   trip?: TripDrawing;
@@ -237,15 +255,33 @@ export function MapCanvas({
   highlight?: string[];
   /** A line to light up the same way, such as the way to a place picked from a list. */
   trace?: LngLat[];
+  /** The pictures of the trip's photos; a stamp whose picture is not here is blank. */
+  pictures?: Pictures;
+  /** The photo whose stamp is ringed. */
+  photo?: string | null;
+  /** Called with the photo whose stamp was clicked; when given, a press on a stamp does nothing else. */
+  onPhoto?: (id: string) => void;
+  /** Called with a photo and where the middle of its stamp was dragged to, as it is let go. */
+  onMoveStamp?: (id: string, at: LngLat) => void;
+  /** A photo waiting for its place: its stamp follows the pointer. */
+  following?: Pick<Photo, "id" | "file" | "width" | "height">;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const viewRef = useRef<SVGGElement>(null);
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const [hover, setHover] = useState<Hover | null>(null);
-  const [drawing, setDrawing] = useState<{ zoom: number; svg: string } | null>(null);
+  const [drawing, setDrawing] = useState<{ zoom: number; svg: string; stamps: Stamp[] } | null>(null);
   // The zoom on screen when the map was last drawn; numbered dots are sized and spread for it.
   const [shownK, setShownK] = useState(1);
   const tripRef = useRef(trip);
+  const picturesRef = useRef(pictures);
+  // Read by the zoom behaviour: whether a press on a stamp is the stamp's.
+  const stampsLive = useRef(false);
+  // A stamp being dragged, or just dropped and not yet drawn there: its middle in zoom 1's pixels.
+  const [dragged, setDragged] = useState<{ id: string; center: [number, number] } | null>(null);
+  const [overStamp, setOverStamp] = useState(false);
+  // Where the pointer is over the map, in the window's pixels from the map's corner, while a photo follows it.
+  const [pointer, setPointer] = useState<[number, number] | null>(null);
   const [picked] = useLook();
   // The look as this park can show it, with its picture of the ground once that is read.
   const { look, ground } = useGround(park, picked);
@@ -265,9 +301,11 @@ export function MapCanvas({
   const [eraser, setEraser] = useState<[number, number] | null>(null);
   // The drawings of `trip` at each zoom drawn so far.
   // Drawings by draw zoom and name scale.
-  const drawn = useRef<{ trip?: TripDrawing; byZoom: Map<string, string> }>({ byZoom: new Map() });
+  const drawn = useRef<{ trip?: TripDrawing; byZoom: Map<string, { svg: string; stamps: Stamp[] }> }>({
+    byZoom: new Map(),
+  });
 
-  const frame = useMemo(() => expandBBox(park.bbox, DOWNLOAD_MARGIN_M), [park]);
+  const frame = useMemo(() => parkFrame(park.bbox), [park]);
   // Zoom 1's pixels: the zoom transform, hit testing and the hover line
   // work in them whatever zoom the map is drawn at.
   const proj = useMemo(() => makeProjection(frame), [frame]);
@@ -322,20 +360,24 @@ export function MapCanvas({
       const names = nameScale(k, z);
       const key = `${z}/${names}`;
       const { byZoom } = drawn.current;
-      let markup = byZoom.get(key);
-      if (markup === undefined) {
-        markup = renderBaseMap(park, frame, lookRef.current.look, {
+      let made = byZoom.get(key);
+      if (made === undefined) {
+        const { svg, stamps } = renderBaseMap(park, frame, lookRef.current.look, {
           zoom: z,
           detail: detailZoom(k),
           nameScale: names,
           numberScale: NUMBER_SCALE,
           trip: tripRef.current,
+          // Drawn at `z`, shown at `INK` of it.
+          stamps: { size: Math.round((STAMP_PX / INK) * 100) / 100, hrefs: picturesRef.current },
           ground: lookRef.current.ground && { ...lookRef.current.ground, laid: true },
-        }).svg;
+        });
+        made = { svg, stamps };
         if (byZoom.size >= MAX_DRAWINGS) byZoom.clear();
-        byZoom.set(key, markup);
+        byZoom.set(key, made);
       }
-      setDrawing((d) => (d?.zoom === z && d.svg === markup ? d : { zoom: z, svg: markup }));
+      const { svg, stamps } = made;
+      setDrawing((d) => (d?.zoom === z && d.svg === svg ? d : { zoom: z, svg, stamps }));
       setShownK(k);
     },
     [park, frame],
@@ -358,7 +400,8 @@ export function MapCanvas({
       .filter((e: Event) =>
         e.type === "wheel"
           ? (e as WheelEvent).ctrlKey
-          : !(e as MouseEvent).button && (space.current || (!tracing.current && !onHandle(e))),
+          : !(e as MouseEvent).button &&
+            (space.current || (!tracing.current && !onHandle(e) && !(stampsLive.current && stampUnder(e)))),
       )
       .on("zoom", (e: D3ZoomEvent<SVGSVGElement, unknown>) => {
         viewRef.current?.setAttribute("transform", e.transform.toString());
@@ -390,14 +433,20 @@ export function MapCanvas({
   }, [park, frame, proj, focusBox, drawAt]);
 
   // An edited trip redraws where the map is now, without refitting it;
-  // a stroke just drawn shows until then.
+  // a stroke just drawn, or a stamp just dropped, shows until then. So
+  // does a trip whose photos have another picture read.
   useLayoutEffect(() => {
+    const edited = !sameDrawing(drawn.current.trip, trip);
+    const read = picturesRef.current !== pictures && !!trip?.photos?.length;
     tripRef.current = trip;
-    if (sameDrawing(drawn.current.trip, trip)) return;
+    picturesRef.current = pictures;
+    if (!edited && !read) return;
     drawn.current = { trip, byZoom: new Map() };
     drawAt(zoomTransform(svgRef.current!).k);
+    if (!edited) return;
     setStroke(null);
-  }, [trip, drawAt]);
+    setDragged(null);
+  }, [trip, pictures, drawAt]);
 
   // Another look redraws where the map is now, too.
   useLayoutEffect(() => {
@@ -409,7 +458,8 @@ export function MapCanvas({
 
   useLayoutEffect(() => {
     tracing.current = !!onStroke || !!onErase;
-  }, [onStroke, onErase]);
+    stampsLive.current = !!onPhoto;
+  }, [onStroke, onErase, onPhoto]);
 
   // As the window resizes, the map keeps its zoom and the ground at its
   // centre, and can still zoom out to a little less than the whole park.
@@ -523,6 +573,52 @@ export function MapCanvas({
     window.addEventListener("mouseup", up);
   };
 
+  // Moves the stamp pressed with the pointer while the button is down,
+  // anywhere in the window; a press that does not move chooses its photo.
+  // The stamp is moved where it is drawn, and drawn anew once its photo
+  // has changed.
+  const dragStamp = (el: Element, e: React.MouseEvent) => {
+    const id = el.getAttribute("data-photo")!;
+    const stamp = drawing?.stamps.find((s) => s.id === id);
+    const z = drawing?.zoom ?? 1;
+    const start = [e.clientX, e.clientY];
+    const grab = mapPoint(e);
+    // One dropped a moment ago is where it was dropped, not where it is still drawn.
+    const from = dragged?.id === id ? dragged.center : stamp && [stamp.center[0] / z, stamp.center[1] / z];
+    let moved = false;
+    let center: [number, number] | null = null;
+    const move = (ev: MouseEvent) => {
+      moved ||= Math.hypot(ev.clientX - start[0], ev.clientY - start[1]) >= CLICK_PX;
+      if (!moved || !stamp || !from || !onMoveStamp) return;
+      const p = mapPoint(ev);
+      // Kept whole inside the map, which is cut off at its edges.
+      const [halfW, halfH] = [stamp.width / z / 2, stamp.height / z / 2];
+      center = [
+        Math.max(halfW, Math.min(proj.width - halfW, from[0] + p[0] - grab[0])),
+        Math.max(halfH, Math.min(proj.height - halfH, from[1] + p[1] - grab[1])),
+      ];
+      el.setAttribute(
+        "transform",
+        `translate(${(center[0] * z).toFixed(2)} ${(center[1] * z).toFixed(2)}) rotate(${stamp.tilt})`,
+      );
+      // Its line to the place is drawn over the map until the stamp is drawn again.
+      for (const line of viewRef.current?.querySelectorAll("[data-leader]") ?? []) {
+        if (line.getAttribute("data-leader") === id) line.setAttribute("visibility", "hidden");
+      }
+      setDragged({ id, center });
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      // Pressing a stamp never places a point, moved or not.
+      swallowClick();
+      if (center && onMoveStamp) onMoveStamp(id, proj.invert(center));
+      else onPhoto?.(id);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
   // Rubs out along the pointer while the button is down, anywhere in
   // the window; a press that does not move rubs out where it is.
   const rubOut = (e: React.MouseEvent, erase: NonNullable<typeof onErase>) => {
@@ -554,6 +650,8 @@ export function MapCanvas({
     if (e.button || space.current) return;
     const handle = e.target instanceof Element && e.target.closest("[data-handle]");
     if (handle && onDragHandle) return dragHandle(Number(handle.getAttribute("data-handle")), e, onDragHandle);
+    const stamp = onPhoto && stampUnder(e);
+    if (stamp) return dragStamp(stamp, e);
     if (onErase) return rubOut(e, onErase);
     if (!onStroke) return;
     setStroke(null);
@@ -591,10 +689,35 @@ export function MapCanvas({
     if (onErase) setEraser(mapPoint(e));
     const rect = svgRef.current!.getBoundingClientRect();
     const [x, y] = [e.clientX - rect.left, e.clientY - rect.top];
+    if (following) setPointer([x, y]);
+    // A stamp covers the trails under it.
+    const stamp = !!onPhoto && !!stampUnder(e);
+    setOverStamp(stamp);
+    if (stamp) return setHover(null);
     const t = zoomTransform(svgRef.current!);
     const id = index.nearest(t.invert([x, y]), HOVER_PX / t.k);
     setHover(id ? { id, name: trailName(park, id), x, y } : null);
   };
+
+  // The chosen stamp, and one being dragged, in zoom 1's pixels.
+  const ringed = useMemo(() => {
+    const id = dragged?.id ?? photo;
+    const stamp = drawing?.stamps.find((s) => s.id === id);
+    if (!drawing || !stamp) return null;
+    const z = drawing.zoom;
+    const center: [number, number] =
+      dragged && dragged.id === id ? dragged.center : [stamp.center[0] / z, stamp.center[1] / z];
+    const at: [number, number] = [stamp.at[0] / z, stamp.at[1] / z];
+    const [width, height] = [stamp.width / z, stamp.height / z];
+    return { id, center, at, width, height, tilt: stamp.tilt };
+  }, [drawing, dragged, photo]);
+  // Where a dragged stamp's line to its place starts: at its edge.
+  const leadFrom =
+    ringed && dragged?.id === ringed.id ? stampEdge(ringed.center, ringed.at, ringed.width, ringed.height) : null;
+  const ghost = useMemo(
+    () => (following ? stampMarkup({ ...following, lngLat: [0, 0] }, look, STAMP_PX, pictures[following.file]) : ""),
+    [following, look, pictures],
+  );
 
   return (
     <div {...stylex.props(styles.root, styles.ground(look.paper))}>
@@ -608,10 +731,17 @@ export function MapCanvas({
           overMap.current = false;
           setHover(null);
           setEraser(null);
+          setPointer(null);
+          setOverStamp(false);
         }}
         role="img"
         aria-label={`${park.name} 的手绘地图`}
-        {...stylex.props(styles.svg, (onPick || onStroke || onErase) && styles.picking, spaceHeld && styles.panning)}
+        {...stylex.props(
+          styles.svg,
+          (onPick || onStroke || onErase) && styles.picking,
+          overStamp && styles.handle,
+          spaceHeld && styles.panning,
+        )}
       >
         <g ref={viewRef}>
           {groundSvg && <g dangerouslySetInnerHTML={{ __html: groundSvg }} />}
@@ -698,6 +828,34 @@ export function MapCanvas({
               pointerEvents="none"
             />
           )}
+          {ringed && leadFrom && (
+            <line
+              x1={leadFrom[0]}
+              y1={leadFrom[1]}
+              x2={ringed.at[0]}
+              y2={ringed.at[1]}
+              stroke={look.ink}
+              strokeWidth={1.2}
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+              pointerEvents="none"
+            />
+          )}
+          {ringed && (
+            <rect
+              transform={`translate(${ringed.center[0].toFixed(2)} ${ringed.center[1].toFixed(2)}) rotate(${ringed.tilt})`}
+              x={-ringed.width / 2 - RING_GAP_PX / shownK}
+              y={-ringed.height / 2 - RING_GAP_PX / shownK}
+              width={ringed.width + (2 * RING_GAP_PX) / shownK}
+              height={ringed.height + (2 * RING_GAP_PX) / shownK}
+              rx={3 / shownK}
+              fill="none"
+              stroke="#f2ead6"
+              strokeWidth={1.6}
+              vectorEffect="non-scaling-stroke"
+              pointerEvents="none"
+            />
+          )}
           {marks.map((m, i) => {
             const [x, y] = proj.project(m.at);
             // A zero-length line with round caps is a dot that keeps its size.
@@ -736,6 +894,14 @@ export function MapCanvas({
             );
           })}
         </g>
+        {following && pointer && (
+          <g
+            transform={`translate(${pointer[0] + FOLLOW_PX[0]} ${pointer[1] + FOLLOW_PX[1]})`}
+            opacity={0.7}
+            pointerEvents="none"
+            dangerouslySetInnerHTML={{ __html: ghost }}
+          />
+        )}
       </svg>
       {(credit || pictureCredit) && (
         <span {...stylex.props(styles.credit, dark && styles.creditOnDark)}>

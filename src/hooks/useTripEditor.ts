@@ -1,13 +1,16 @@
-// The trip open in the editor: its steps, pins and undo, walks routed
-// through Rust, and saving a second after the last change. A failed save
-// keeps the changes and tries again on the next one. Steps not yet
-// complete are not saved; `unsaved` says what leaving now would lose.
+// The trip open in the editor: its steps, pins, photos and undo, walks
+// routed through Rust, and saving a second after the last change. A
+// failed save keeps the changes and tries again on the next one. Steps
+// not yet complete and photos not yet on the map are not saved;
+// `unsaved` says what leaving now would lose.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText } from "../api";
 import type { TripDrawing } from "../map/trip";
-import type { LngLat, Mode, Pin, Trip } from "../map/types";
+import type { BBox, LngLat, Mode, Pin, Trip } from "../map/types";
 import * as edit from "../tripEdit";
 import type { EditStep, Routed } from "../tripEdit";
+import * as photo from "../tripPhotos";
+import type { EditPhoto } from "../tripPhotos";
 import { canErase, eraseLine, erasePoints, JOIN_SNAP_M, planErase } from "../tripErase";
 import { canRedraw, planRedraw, redrawLine } from "../tripRedraw";
 import { splitStep } from "../tripSplit";
@@ -17,39 +20,72 @@ const SAVE_DELAY_MS = 1000;
 // that watches them does not see a change in every render.
 const NO_STEPS: EditStep[] = [];
 const NO_PINS: Pin[] = [];
+const NO_PHOTOS: EditPhoto[] = [];
 
 /** What undo goes back to. */
 interface Snapshot {
   steps: EditStep[];
   pins: Pin[];
+  photos: EditPhoto[];
+}
+
+/** What adding photos came to. */
+export interface PhotosAdded {
+  /** Files that could not be added, and why. */
+  failed: { name: string; error: string }[];
+  added: number;
+  /** How many of those added wait for a place on the map. */
+  waiting: number;
 }
 
 /** What the map does to a walk: split it at a click, rub part of it out, or trace part of it again. */
 type Tool = "split" | "erase" | "redraw";
 
-/** What the map edits: a step, a pin, a pin about to be placed, or a walk under a tool. */
+/**
+ * What the map edits: a step, a pin, a pin about to be placed, a photo,
+ * or a walk under a tool. A photo with no place yet is given one by the
+ * next click on the map.
+ */
 type Selection =
-  { kind: "step"; key: number } | { kind: "pin"; id: string } | { kind: "newPin" } | { kind: Tool; key: number };
+  | { kind: "step"; key: number }
+  | { kind: "pin"; id: string }
+  | { kind: "newPin" }
+  | { kind: "photo"; id: string }
+  | { kind: Tool; key: number };
 
 interface Editing {
-  /** Everything but the steps, with the pins as they are now; its own `steps` are the ones it was opened with. */
+  /**
+   * Everything but the steps and photos, with the pins as they are now;
+   * its own `steps` and `photos` are the ones it was opened with.
+   */
   trip: Trip;
   steps: EditStep[];
-  /** Earlier steps and pins, newest last. */
+  photos: EditPhoto[];
+  /** Earlier steps, pins and photos, newest last. */
   history: Snapshot[];
   selection: Selection | null;
-  /** The steps and pins from before a point or pin began to be dragged; the drag goes into the history as one change. */
+  /** What there was before a point or pin began to be dragged; the drag goes into the history as one change. */
   dragFrom?: Snapshot;
 }
 
-const snapshot = (ed: Editing): Snapshot => ({ steps: ed.steps, pins: ed.trip.pins });
+const snapshot = (ed: Editing): Snapshot => ({ steps: ed.steps, pins: ed.trip.pins, photos: ed.photos });
 
-/** `ed` with `next` in place of its steps and pins. */
+const same = (a: Snapshot, b: Snapshot) => a.steps === b.steps && a.pins === b.pins && a.photos === b.photos;
+
+/** `ed` with `next` in place of its steps, pins and photos. */
 const withSnapshot = (ed: Editing, next: Snapshot): Editing => ({
   ...ed,
   steps: next.steps,
+  photos: next.photos,
   trip: next.pins === ed.trip.pins ? ed.trip : { ...ed.trip, pins: next.pins },
 });
+
+/** Whether `ed` waits for a click on the map to place a pin or the selected photo. */
+function waitsForPlace(ed: Editing): boolean {
+  const now = ed.selection;
+  if (now?.kind === "newPin") return true;
+  return now?.kind === "photo" && ed.photos.some((p) => p.id === now.id && !photo.placed(p));
+}
 
 /** `ed` selecting `wanted` if it is still there, else its last step. */
 function settle(ed: Editing, wanted: Selection | null): Editing {
@@ -57,6 +93,7 @@ function settle(ed: Editing, wanted: Selection | null): Editing {
     !wanted ||
     ("key" in wanted && ed.steps.some((s) => s.key === wanted.key)) ||
     (wanted.kind === "pin" && ed.trip.pins.some((p) => p.id === wanted.id)) ||
+    (wanted.kind === "photo" && ed.photos.some((p) => p.id === wanted.id)) ||
     wanted.kind === "newPin";
   const last = edit.last(ed.steps);
   return { ...ed, selection: there ? wanted : last ? { kind: "step", key: last.key } : null };
@@ -81,8 +118,9 @@ export function useTripEditor(openFile: string) {
         if (!live) return;
         const steps = edit.fromTrip(trip);
         const last = edit.last(steps);
-        setEditing({ trip, steps, history: [], selection: last ? { kind: "step", key: last.key } : null });
-        savedRef.current = JSON.stringify(edit.toTrip(trip, steps));
+        const photos = trip.photos ?? NO_PHOTOS;
+        setEditing({ trip, steps, photos, history: [], selection: last ? { kind: "step", key: last.key } : null });
+        savedRef.current = JSON.stringify(edit.toTrip(trip, steps, photos));
         setSavedJson(savedRef.current);
       },
       (e) => live && setLoadError(errorText(e)),
@@ -132,7 +170,7 @@ export function useTripEditor(openFile: string) {
     }
   }, [parkId, steps]);
 
-  const payload = useMemo(() => editing && edit.toTrip(editing.trip, editing.steps), [editing]);
+  const payload = useMemo(() => editing && edit.toTrip(editing.trip, editing.steps, editing.photos), [editing]);
   const json = useMemo(() => (payload ? JSON.stringify(payload) : ""), [payload]);
   const routing = !!steps?.some(edit.needsRoute);
   const dirty = !!payload && json !== savedJson;
@@ -168,42 +206,45 @@ export function useTripEditor(openFile: string) {
     return () => clearTimeout(timer);
   }, [payload, json, dirty, failedJson, routing, saving, save]);
 
+  const photos = editing?.photos;
   let unsaved: string | null = null;
-  if (steps) {
+  if (steps && photos) {
     const short = steps.filter((s) => s.points.length < 2).length;
     const unrouted = steps.filter((s) => s.points.length >= 2 && !edit.complete(s)).length;
+    const unplaced = photos.filter((p) => !photo.placed(p)).length;
     const lost = [
       short && `${short} 段还不到两个点`,
       unrouted && routeError && `${unrouted} 段的路线没算出来`,
+      unplaced && `${unplaced} 张照片还没放到地图上`,
       dirty && saveError && `改动没能保存：${saveError}`,
     ].filter(Boolean);
     if (lost.length) unsaved = `${lost.join("；")}。`;
     else if (dirty || saving || routing) unsaved = "改动还没保存完。";
   }
 
-  const latest = useRef({ payload, json, steps });
+  const latest = useRef({ payload, json, steps, photos });
   useEffect(() => {
-    latest.current = { payload, json, steps };
+    latest.current = { payload, json, steps, photos };
   });
   /** Saves now instead of in a second; for leaving the page. Resolves to
-   * whether the file then holds every step and change. */
+   * whether the file then holds every step, photo and change. */
   const flush = useCallback(async () => {
     await inFlight.current;
-    const { payload, json, steps } = latest.current;
-    if (!payload || !steps) return true;
+    const { payload, json, steps, photos } = latest.current;
+    if (!payload || !steps || !photos) return true;
     // A step waiting for its route may be in the file already; saving
     // now would drop it.
     if (!steps.some(edit.needsRoute) && json !== savedRef.current) await save(payload, json);
-    return steps.every(edit.complete) && json === savedRef.current;
+    return steps.every(edit.complete) && photos.every(photo.placed) && json === savedRef.current;
   }, [save]);
 
-  /** A change to the steps or pins that undo can take back; then selects `selection`, if given. */
+  /** A change to the steps, pins or photos that undo can take back; then selects `selection`, if given. */
   const change = useCallback((f: (now: Snapshot) => Snapshot, selection?: Selection | null) => {
     setEditing((ed) => {
       if (!ed) return ed;
       const now = snapshot(ed);
       const next = f(now);
-      if (next.steps === now.steps && next.pins === now.pins) return ed;
+      if (same(next, now)) return ed;
       const changed = { ...withSnapshot(ed, next), history: [...ed.history, now] };
       return settle(changed, selection === undefined ? ed.selection : selection);
     });
@@ -225,8 +266,11 @@ export function useTripEditor(openFile: string) {
       const from = ed.dragFrom ?? now;
       const moved = withSnapshot(ed, f(now));
       if (!done) return { ...moved, dragFrom: from };
-      const same = moved.steps === from.steps && moved.trip.pins === from.pins;
-      return { ...moved, history: same ? ed.history : [...ed.history, from], dragFrom: undefined };
+      return {
+        ...moved,
+        history: same(snapshot(moved), from) ? ed.history : [...ed.history, from],
+        dragFrom: undefined,
+      };
     });
   }, []);
 
@@ -236,6 +280,7 @@ export function useTripEditor(openFile: string) {
   const eraseKey = selection?.kind === "erase" ? selection.key : null;
   const redrawKey = selection?.kind === "redraw" ? selection.key : null;
   const pinId = selection?.kind === "pin" ? selection.id : null;
+  const photoId = selection?.kind === "photo" ? selection.id : null;
 
   const addStep = useCallback(
     (mode: Mode) => {
@@ -343,14 +388,14 @@ export function useTripEditor(openFile: string) {
     },
     [changeSteps, redrawKey, parkId],
   );
-  /** Stops waiting for a click to place a pin, and puts away any tool. */
+  /** Stops waiting for a click to place a pin or a photo, and puts away any tool. */
   const cancelPick = useCallback(
     () =>
       setEditing((ed) => {
         const now = ed?.selection;
         if (!ed || !now) return ed;
         if (now.kind !== "step" && "key" in now) return { ...ed, selection: { kind: "step", key: now.key } };
-        if (now.kind !== "newPin") return ed;
+        if (!waitsForPlace(ed)) return ed;
         const last = edit.last(ed.steps);
         return { ...ed, selection: last ? { kind: "step", key: last.key } : null };
       }),
@@ -378,7 +423,70 @@ export function useTripEditor(openFile: string) {
   const deletePin = useCallback((id: string) => changePins((now) => edit.deletePin(now, id)), [changePins]);
   const setPinText = useCallback(
     (id: string, text: Partial<Pick<Pin, "label" | "note">>) =>
-      setEditing((ed) => ed && withSnapshot(ed, { steps: ed.steps, pins: edit.setPinText(ed.trip.pins, id, text) })),
+      setEditing((ed) => ed && withSnapshot(ed, { ...snapshot(ed), pins: edit.setPinText(ed.trip.pins, id, text) })),
+    [],
+  );
+
+  const tripId = editing?.trip.id;
+  /**
+   * Asks which photos to add and adds those that could be copied, as one
+   * change: on the map where they were taken, or waiting for a place if
+   * that is not inside `frame`, the map's edges. Selects the first that
+   * waits, else the first added. Null when nothing was picked.
+   */
+  const addPhotos = useCallback(
+    async (frame: BBox): Promise<PhotosAdded | null> => {
+      if (!tripId) return null;
+      const picked = await api.addPhotos(tripId);
+      if (!picked.length) return null;
+      const fresh = photo.newPhotos(
+        picked.flatMap((p) => ("file" in p ? [p] : [])),
+        frame,
+      );
+      const waiting = fresh.filter((p) => !photo.placed(p));
+      const first = waiting[0] ?? fresh[0];
+      if (first) change((now) => ({ ...now, photos: [...now.photos, ...fresh] }), { kind: "photo", id: first.id });
+      return {
+        failed: picked.flatMap((p) => ("error" in p ? [p] : [])),
+        added: fresh.length,
+        waiting: waiting.length,
+      };
+    },
+    [change, tripId],
+  );
+  /** Gives the selected photo, which waits for one, its place; then the next that waits is selected. */
+  const placePhoto = useCallback(
+    (at: LngLat) => {
+      if (!photos || photoId == null) return;
+      const next = photos.find((p) => p.id !== photoId && !photo.placed(p));
+      change((now) => ({ ...now, photos: photo.placePhoto(now.photos, photoId, at) }), {
+        kind: "photo",
+        id: next?.id ?? photoId,
+      });
+    },
+    [change, photos, photoId],
+  );
+  /** Moves where the selected photo was taken while its dot is dragged; `done` when it is let go. */
+  const dragPhotoPlace = useCallback(
+    (at: LngLat, done: boolean) => {
+      if (photoId != null) drag((now) => ({ ...now, photos: photo.placePhoto(now.photos, photoId, at) }), done);
+    },
+    [drag, photoId],
+  );
+  /** Puts the middle of a photo's stamp where it was dragged to, and selects the photo. */
+  const moveStamp = useCallback(
+    (id: string, at: LngLat) =>
+      change((now) => ({ ...now, photos: photo.moveStamp(now.photos, id, at) }), { kind: "photo", id }),
+    [change],
+  );
+  /** Its copy stays in the trip's folder until the app next starts, so undo can bring the photo back. */
+  const deletePhoto = useCallback(
+    (id: string) => change((now) => ({ ...now, photos: photo.deletePhoto(now.photos, id) })),
+    [change],
+  );
+  const setCaption = useCallback(
+    (id: string, caption: string) =>
+      setEditing((ed) => ed && { ...ed, photos: photo.setCaption(ed.photos, id, caption) }),
     [],
   );
 
@@ -386,7 +494,11 @@ export function useTripEditor(openFile: string) {
     setEditing((ed) => {
       const previous = ed && edit.last(ed.history);
       if (!ed || !previous) return ed;
-      const back = { steps: edit.undoTo(previous.steps, ed.steps), pins: edit.undoPins(previous.pins, ed.trip.pins) };
+      const back = {
+        steps: edit.undoTo(previous.steps, ed.steps),
+        pins: edit.undoPins(previous.pins, ed.trip.pins),
+        photos: photo.undoPhotos(previous.photos, ed.photos),
+      };
       return settle({ ...withSnapshot(ed, back), history: ed.history.slice(0, -1) }, ed.selection);
     });
   }, []);
@@ -396,6 +508,10 @@ export function useTripEditor(openFile: string) {
   );
   const selectPin = useCallback(
     (id: string) => setEditing((ed) => ed && { ...ed, selection: { kind: "pin", id } }),
+    [],
+  );
+  const selectPhoto = useCallback(
+    (id: string) => setEditing((ed) => ed && { ...ed, selection: { kind: "photo", id } }),
     [],
   );
   const setNote = useCallback(
@@ -408,10 +524,12 @@ export function useTripEditor(openFile: string) {
     if (date) setEditing((ed) => ed && { ...ed, trip: { ...ed.trip, date } });
   }, []);
 
-  // A new object on every change; MapCanvas redraws only when a line does.
+  // The same array until a photo changes, as the map draws again when it is another.
+  const onMap = useMemo(() => photos?.filter(photo.placed), [photos]);
+  // A new object on every change; MapCanvas redraws only when a line, the pins or the photos do.
   const drawing = useMemo<TripDrawing | null>(
-    () => editing && { steps: editing.steps.filter(edit.drawable), pins: editing.trip.pins },
-    [editing],
+    () => editing && { steps: editing.steps.filter(edit.drawable), pins: editing.trip.pins, photos: onMap },
+    [editing, onMap],
   );
 
   return {
@@ -422,9 +540,11 @@ export function useTripEditor(openFile: string) {
     asSaved: payload,
     steps: steps ?? NO_STEPS,
     pins: pins ?? NO_PINS,
+    photos: photos ?? NO_PHOTOS,
     /** The selected step's key. */
     selected: stepKey,
     selectedPin: pinId,
+    selectedPhoto: photoId,
     placingPin: selection?.kind === "newPin",
     splitting: splitKey != null,
     erasing: eraseKey != null,
@@ -451,9 +571,16 @@ export function useTripEditor(openFile: string) {
     dragPin,
     deletePin,
     setPinText,
+    addPhotos,
+    placePhoto,
+    dragPhotoPlace,
+    moveStamp,
+    deletePhoto,
+    setCaption,
     undo,
     select,
     selectPin,
+    selectPhoto,
     setNote,
     setTitle,
     setDate,
