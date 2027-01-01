@@ -61,7 +61,8 @@ function pointGrid(points: XY[]): (b: Box) => boolean {
  * of the labels placed before it and of the boxes in `avoid`, with no
  * point of `keepOff` (points along lines) in its letters. A label that
  * fits nowhere is left out, unless `always`, so put the important ones
- * first.
+ * first. `outline` is how wide the labels' outlines are, as a share of
+ * the usual.
  */
 export function placeLabels(
   style: MapStyle,
@@ -70,14 +71,15 @@ export function placeLabels(
   height: number,
   avoid: Box[] = [],
   keepOff: XY[] = [],
+  outline = 1,
 ): string[] {
   const taken: Box[] = [...avoid];
   const crosses = pointGrid(keepOff);
   const out: string[] = [];
   for (const { text, size, fill, weight, below, always, spots } of labels) {
     const boxOf = ({ x, y, anchor }: Spot) => {
-      const b = haloBox(style, x, y, text, { size, anchor });
-      return below ? union(b, haloBox(style, x, y + below.dy, below.text, { size: below.size, anchor })) : b;
+      const b = haloBox(style, x, y, text, { size, anchor, outline });
+      return below ? union(b, haloBox(style, x, y + below.dy, below.text, { size: below.size, anchor, outline })) : b;
     };
     const fits = (spot: Spot) => {
       const { x, y, anchor } = spot;
@@ -93,8 +95,10 @@ export function placeLabels(
     const { x, y, anchor } = spot;
     taken.push(boxOf(spot));
     out.push(
-      halo(style, x, y, text, { size, fill, weight, anchor }) +
-        (below ? halo(style, x, y + below.dy, below.text, { size: below.size, fill: below.fill, anchor }) : ""),
+      halo(style, x, y, text, { size, fill, weight, anchor, outline }) +
+        (below
+          ? halo(style, x, y + below.dy, below.text, { size: below.size, fill: below.fill, anchor, outline })
+          : ""),
     );
   }
   return out;

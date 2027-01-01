@@ -59,6 +59,12 @@ export interface BaseMapOptions {
    * Default 1, the scale exports use.
    */
   zoom?: number;
+  /**
+   * How much bigger than usual names are drawn: trails, lakes, pins and
+   * their notes. The app shows the map smaller or bigger than drawn and
+   * sets this so names show at one size at any zoom. Default 1.
+   */
+  nameScale?: number;
   /** Where names and step numbers must not go: an export's scale bar, say. */
   avoid?: Box[];
   /** The picture the style's `ground` asks for; without it the map is on its paper. */
@@ -153,34 +159,34 @@ function area(ring: XY[]): number {
   return (maxX - minX) * (maxY - minY);
 }
 
-/** Beside a line's two longest pieces, above then below, right then left. */
-function lineSpots(pieces: XY[][], size: number): Spot[] {
+/** Beside a line's two longest pieces, `offset` from it, above then below, right then left. */
+function lineSpots(pieces: XY[][], size: number, offset: number): Spot[] {
   const longest = [...pieces].sort((a, b) => length(b) - length(a)).slice(0, 2);
-  const [up, down] = [-LABEL_OFFSET, LABEL_OFFSET + ASCENT * size];
+  const [up, down] = [-offset, offset + ASCENT * size];
   return longest.flatMap((pts) =>
     LABEL_TRIES.flatMap((frac) => {
       const [x, y] = pointAt(pts, frac);
       return [
-        { x: x + LABEL_OFFSET, y: y + up },
-        { x: x - LABEL_OFFSET, y: y + up, anchor: "end" as const },
-        { x: x + LABEL_OFFSET, y: y + down },
-        { x: x - LABEL_OFFSET, y: y + down, anchor: "end" as const },
+        { x: x + offset, y: y + up },
+        { x: x - offset, y: y + up, anchor: "end" as const },
+        { x: x + offset, y: y + down },
+        { x: x - offset, y: y + down, anchor: "end" as const },
       ];
     }),
   );
 }
 
-/** On a lake if the name fits across it, else just below or above. */
-function lakeSpots(style: MapStyle, name: string, ring: XY[]): Spot[] {
+/** On a lake if the name fits across it, else just below or above, `offset` from it. */
+function lakeSpots(style: MapStyle, name: string, ring: XY[], size: number, offset: number): Spot[] {
   const [minX, minY, maxX, maxY] = bounds(ring);
   const [x, y] = [(minX + maxX) / 2, (minY + maxY) / 2];
   const anchor = "middle" as const;
   const around = [
-    { x, y: maxY + LABEL_OFFSET / 2 + ASCENT * LAKE_SIZE, anchor },
-    { x, y: minY - LABEL_OFFSET / 2 - DESCENT * LAKE_SIZE, anchor },
+    { x, y: maxY + offset + ASCENT * size, anchor },
+    { x, y: minY - offset - DESCENT * size, anchor },
   ];
-  const fits = maxX - minX >= textWidth(style, name) * LAKE_SIZE;
-  return fits ? [{ x, y: y + ((ASCENT - DESCENT) / 2) * LAKE_SIZE, anchor }, ...around] : around;
+  const fits = maxX - minX >= textWidth(style, name) * size;
+  return fits ? [{ x, y: y + ((ASCENT - DESCENT) / 2) * size, anchor }, ...around] : around;
 }
 
 /**
@@ -216,6 +222,9 @@ function walkedNames(park: Park, trails: Line[], walked: Set<string>, project: (
 export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options: BaseMapOptions = {}): BaseMap {
   const pen = options.pen ?? new Pen();
   const zoom = options.zoom ?? 1;
+  const nameScale = options.nameScale ?? 1;
+  const [routeSize, lakeSize, trailSize] = [ROUTE_SIZE, LAKE_SIZE, TRAIL_SIZE].map((n) => n * nameScale);
+  const offset = LABEL_OFFSET * nameScale;
   const proj = makeProjection(frame, PX_PER_M * zoom);
   const { project, width: W, height: H } = proj;
   const path = (coords: LngLat[]): XY[] => {
@@ -328,7 +337,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     });
   });
 
-  const trip = options.trip && renderTrip(options.trip, proj, style, pen, waterRings, options.avoid);
+  const trip = options.trip && renderTrip(options.trip, proj, style, pen, waterRings, options.avoid, nameScale);
 
   // Names, most important first, each once: the trip's pins, the trails
   // it walks, the park's routes, then lakes, within each the biggest
@@ -367,22 +376,28 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     // Beside the part walked, else anywhere along the trail.
     const everywhere = new Map([...routeNames.map((r) => [r.text, r.pieces] as const), ...trailNames]);
     for (const [text, pieces] of walkedNames(park, trailLines, walkedSegments(options.trip), project)) {
-      const spots = [...lineSpots(pieces, ROUTE_SIZE), ...lineSpots(everywhere.get(text) ?? [], ROUTE_SIZE)];
-      add(text, ROUTE_SIZE, style.muted, spots);
+      const spots = [
+        ...lineSpots(pieces, routeSize, offset),
+        ...lineSpots(everywhere.get(text) ?? [], routeSize, offset),
+      ];
+      add(text, routeSize, style.muted, spots);
     }
   }
-  for (const r of routeNames) add(r.text, ROUTE_SIZE, style.muted, lineSpots(r.pieces, ROUTE_SIZE));
+  for (const r of routeNames) add(r.text, routeSize, style.muted, lineSpots(r.pieces, routeSize, offset));
   for (const lake of lakes.sort((a, b) => area(b.ring) - area(a.ring))) {
     if (zoom < 1 && smallerThan(lake.ring, MIN_NAMED_LAKE_PX)) continue;
-    add(lake.name, LAKE_SIZE, style.water.label, lakeSpots(style, lake.name, lake.ring));
+    add(lake.name, lakeSize, style.water.label, lakeSpots(style, lake.name, lake.ring, lakeSize, offset / 2));
   }
   const trailsByLength = routeNames.length ? [] : [...trailNames].sort((a, b) => total(b[1]) - total(a[1]));
   for (const [name, pieces] of trailsByLength) {
     // Only where the trail is at least as long on screen as its name.
     const room = Math.max(...pieces.map(length));
-    if (room >= textWidth(style, name) * TRAIL_SIZE) add(name, TRAIL_SIZE, style.muted, lineSpots(pieces, TRAIL_SIZE));
+    if (room >= textWidth(style, name) * trailSize) {
+      add(name, trailSize, style.muted, lineSpots(pieces, trailSize, offset));
+    }
   }
-  const placed = placeLabels(style, labels, W, H, [...(trip?.avoid ?? []), ...(options.avoid ?? [])], trip?.keepOff);
+  const avoid = [...(trip?.avoid ?? []), ...(options.avoid ?? [])];
+  const placed = placeLabels(style, labels, W, H, avoid, trip?.keepOff, nameScale);
 
   // On a picture of the ground, lakes and roads may let it show through.
   const onGround = options.ground ? style.ground : undefined;

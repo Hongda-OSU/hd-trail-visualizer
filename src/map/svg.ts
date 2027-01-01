@@ -126,11 +126,18 @@ export function textWidth(style: MapStyle, s: string, like = s): number {
   return w / 1000;
 }
 
-/** What a `halo` label covers, outline included. */
-export function haloBox(style: MapStyle, x: number, y: number, s: string, a: { size: number; anchor?: Anchor }): Box {
+/** What a `halo` label covers, outline included; `outline` as `halo` takes it. */
+export function haloBox(
+  style: MapStyle,
+  x: number,
+  y: number,
+  s: string,
+  a: { size: number; anchor?: Anchor; outline?: number },
+): Box {
   const size = fontSize(style, s, a.size);
   const [left, top, right] = bodyBox(style, x, y, s, a);
-  return [left - HALO, top - HALO, right + HALO, y + DESCENT * size + HALO];
+  const o = HALO * (a.outline ?? 1);
+  return [left - o, top - o, right + o, y + DESCENT * size + o];
 }
 
 /** The letters' bodies, from the baseline up: a line through here crosses them. */
@@ -141,13 +148,17 @@ export function bodyBox(style: MapStyle, x: number, y: number, s: string, a: { s
   return [left, y - ASCENT * size, left + w, y];
 }
 
-/** Text with a paper-coloured outline underneath, so it reads over lines. */
+/**
+ * Text with a paper-coloured outline underneath, so it reads over
+ * lines. `outline` widens the outline, as a share of its usual width,
+ * for text drawn bigger or smaller than usual.
+ */
 export function halo(
   style: MapStyle,
   x: number,
   y: number,
   s: string,
-  a: { size: number; fill?: string; weight?: number; anchor?: Anchor },
+  a: { size: number; fill?: string; weight?: number; anchor?: Anchor; outline?: number },
 ): string {
   const size = fontSize(style, s, a.size);
   const base = {
@@ -163,7 +174,7 @@ export function halo(
     ...base,
     fill: style.paper,
     stroke: style.paper,
-    "stroke-width": HALO * 2,
+    "stroke-width": HALO * 2 * (a.outline ?? 1),
     "stroke-linejoin": "round",
   });
   return `<text${under}>${t}</text><text${attrs({ ...base, fill: a.fill ?? style.ink })}>${t}</text>`;

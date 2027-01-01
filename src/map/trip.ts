@@ -127,15 +127,17 @@ function box([x, y]: XY, r: number): Box {
  * A pin's name, its note under it, beside the dot: right, left, below,
  * above, then at the corners; then all of those farther out. A pin on a
  * lake has no dot and tries the spot itself first. Always placed: the
- * names are the user's own.
+ * names are the user's own. `scale` is how much bigger than usual the
+ * name and note are drawn.
  */
-function pinLabel(style: MapStyle, pin: Pin, [x, y]: XY, onLake: boolean): Label | null {
+function pinLabel(style: MapStyle, pin: Pin, [x, y]: XY, onLake: boolean, scale: number): Label | null {
   const text = pin.label.trim();
   if (!text) return null;
   const note = pin.note.trim();
-  const size = onLake ? LAKE_PIN_SIZE : PIN_SIZE;
+  const size = (onLake ? LAKE_PIN_SIZE : PIN_SIZE) * scale;
+  const [noteSize, noteDy] = [NOTE_SIZE * scale, NOTE_DY * scale];
   const top = ASCENT * size;
-  const bottom = note ? NOTE_DY + DESCENT * NOTE_SIZE : DESCENT * size;
+  const bottom = note ? noteDy + DESCENT * noteSize : DESCENT * size;
   // The baseline that centres the name and note on the dot.
   const middle = y + (top - bottom) / 2;
   const around = (r: number): Spot[] => [
@@ -148,14 +150,14 @@ function pinLabel(style: MapStyle, pin: Pin, [x, y]: XY, onLake: boolean): Label
     { x: x - r, y: y + r + top, anchor: "end" },
     { x: x - r, y: y - r - bottom, anchor: "end" },
   ];
-  const r = onLake ? PIN_GAP : PIN_DOT / 2 + PIN_GAP;
-  const spots = [...around(r), ...around(r + PIN_FARTHER)];
+  const r = onLake ? PIN_GAP * scale : PIN_DOT / 2 + PIN_GAP * scale;
+  const spots = [...around(r), ...around(r + PIN_FARTHER * scale)];
   return {
     text,
     size,
     fill: onLake ? style.water.label : style.ink,
     weight: style.latinBold,
-    below: note ? { text: note, size: NOTE_SIZE, fill: style.walk.stroke, dy: NOTE_DY } : undefined,
+    below: note ? { text: note, size: noteSize, fill: style.walk.stroke, dy: noteDy } : undefined,
     always: true,
     spots: onLake ? [{ x, y: middle, anchor: "middle" }, ...spots] : spots,
   };
@@ -170,7 +172,8 @@ function distToRing(p: XY, ring: XY[]): number {
 /**
  * `lakes`: the water on the map, its outlines in the map's pixels.
  * `keepClear`: where step numbers must not go, such as an export's
- * scale bar.
+ * scale bar. `nameScale`: how much bigger than usual pins' names and
+ * notes are drawn.
  */
 export function renderTrip(
   trip: TripDrawing,
@@ -179,6 +182,7 @@ export function renderTrip(
   pen: Pen,
   lakes: { name?: string; ring: XY[] }[] = [],
   keepClear: Box[] = [],
+  nameScale = 1,
 ): TripLayers {
   const R = style.roughness;
   const pinsAt = trip.pins.map((p) => proj.project(p.lngLat));
@@ -283,7 +287,7 @@ export function renderTrip(
   return {
     lines: lines.join(""),
     marks: dots.join("") + numbers.join(""),
-    labels: trip.pins.map((p, i) => pinLabel(style, p, pinsAt[i], onLake[i])).filter((l): l is Label => !!l),
+    labels: trip.pins.map((p, i) => pinLabel(style, p, pinsAt[i], onLake[i], nameScale)).filter((l): l is Label => !!l),
     avoid: [...badges.map((b) => box(b.at, BADGE / 2)), ...dotsAt.map((p) => box(p, PIN_DOT / 2 + 2))],
     keepOff: steps.flatMap((s) => {
       if (!s) return [];

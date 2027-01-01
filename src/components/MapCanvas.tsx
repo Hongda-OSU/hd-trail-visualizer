@@ -51,13 +51,21 @@ function swallowClick() {
 }
 
 /**
- * Zoomed out, names, lines and handles shrink with the map, as a picture
+ * Zoomed out, lines and handles shrink with the map, as a picture
  * would, down to this share of their size: a whole park in a small
- * window is not covered in full-size names.
+ * window is not covered in full-width lines.
  */
 const MIN_INK = 0.7;
+/**
+ * Names show at this share of their drawn size in every park and at
+ * every zoom: a big park opens far out and a small one close in, and
+ * their names should still be one size.
+ */
+const NAME_SHARE = 0.85;
+/** The most drawings kept for zooms already shown. */
+const MAX_DRAWINGS = 24;
 
-/** How big names, lines and handles show at a zoom on screen, as a share of their size. */
+/** How big lines and handles show at a zoom on screen, as a share of their size. */
 function inkAt(k: number): number {
   return Math.min(1, Math.max(MIN_INK, k));
 }
@@ -65,11 +73,15 @@ function inkAt(k: number): number {
 /**
  * The zoom to draw the map at for a zoom on screen: zoomed out, closer
  * than shown, so it shrinks as `inkAt` says; then the nearest power of
- * √2, so lines and names show within a fifth of that size, and names
- * stay put while zooming within a step.
+ * √2, so lines show within a fifth of that size.
  */
 function drawZoom(k: number): number {
   return Math.min(MAX_ZOOM, 2 ** (Math.round(Math.log2(k / inkAt(k)) * 2) / 2));
+}
+
+/** How much bigger to draw names at zoom `z` so they show at `NAME_SHARE` of their size at `k` on screen. */
+function nameScale(k: number, z: number): number {
+  return Math.round(((NAME_SHARE * z) / k) * 100) / 100;
 }
 
 /** Whether two trips draw the same, with each line compared by identity. */
@@ -216,7 +228,8 @@ export function MapCanvas({
   const [rub, setRub] = useState<[number, number][] | null>(null);
   const [eraser, setEraser] = useState<[number, number] | null>(null);
   // The drawings of `trip` at each zoom drawn so far.
-  const drawn = useRef<{ trip?: TripDrawing; byZoom: Map<number, string> }>({ byZoom: new Map() });
+  // Drawings by draw zoom and name scale.
+  const drawn = useRef<{ trip?: TripDrawing; byZoom: Map<string, string> }>({ byZoom: new Map() });
 
   const frame = useMemo(() => expandBBox(park.bbox, DOWNLOAD_MARGIN_M), [park]);
   // Zoom 1's pixels: the zoom transform, hit testing and the hover line
@@ -260,18 +273,22 @@ export function MapCanvas({
   const drawAt = useCallback(
     (k: number) => {
       const z = drawZoom(k);
+      const names = nameScale(k, z);
+      const key = `${z}/${names}`;
       const { byZoom } = drawn.current;
-      let markup = byZoom.get(z);
+      let markup = byZoom.get(key);
       if (markup === undefined) {
         markup = renderBaseMap(park, frame, lookRef.current.look, {
           zoom: z,
+          nameScale: names,
           trip: tripRef.current,
           ground: lookRef.current.ground && { ...lookRef.current.ground, laid: true },
         }).svg;
-        byZoom.set(z, markup);
+        if (byZoom.size >= MAX_DRAWINGS) byZoom.clear();
+        byZoom.set(key, markup);
       }
       setDrawing((d) => (d?.zoom === z && d.svg === markup ? d : { zoom: z, svg: markup }));
-      // Zoomed in, handles keep their size, as names do.
+      // Zoomed in, handles keep their size.
       setInk(k < 1 ? Math.min(1, k / z) : 1);
     },
     [park, frame],

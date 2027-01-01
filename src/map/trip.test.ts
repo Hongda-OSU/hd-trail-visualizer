@@ -189,6 +189,18 @@ describe("a trip on the map", () => {
     expect(layers.avoid).toHaveLength(trip.steps.length + trip.pins.length);
   });
 
+  it("draws names, pins and notes bigger or smaller when asked, and nothing else", () => {
+    const sizes = (svg: string) => [...layer(svg, "labels").matchAll(/font-size="([\d.]+)"/g)].map((m) => +m[1]);
+    const widths = (svg: string) => [...layer(svg, "labels").matchAll(/stroke-width="([\d.]+)"/g)].map((m) => +m[1]);
+    const one = renderBaseMap(park, frame, crayon, { trip }).svg;
+    expect(renderBaseMap(park, frame, crayon, { trip, nameScale: 1 }).svg).toBe(one);
+    const half = renderBaseMap(park, frame, crayon, { trip, nameScale: 0.5 }).svg;
+    expect(names(half)).toEqual(names(one));
+    expect(sizes(half)).toEqual(sizes(one).map((n) => n / 2));
+    expect(widths(half)).toEqual(widths(one).map((n) => n / 2));
+    for (const name of ["trails", "trip", "marks"]) expect(layer(half, name)).toBe(layer(one, name));
+  });
+
   it("draws a free part of a walk dotted, and does not count it as walked", () => {
     const path: LngLat[] = [
       [-86.25, 39.17],
