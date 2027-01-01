@@ -1,6 +1,7 @@
 // Typed wrappers around the Rust commands in src-tauri/src/lib.rs.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { GroundKind } from "./map/styles";
 import type { BBox, LngLat, Park, Trip } from "./map/types";
 import type { Routed } from "./tripEdit";
 
@@ -55,7 +56,18 @@ export interface TripFile {
 
 /** What a download is doing; `attempt` counts rounds over the servers from 1. */
 export type DownloadProgress =
-  { kind: "trying"; server: string; attempt: number } | { kind: "waiting"; seconds: number; attempt: number };
+  | { kind: "trying"; server: string; attempt: number }
+  | { kind: "waiting"; seconds: number; attempt: number }
+  /** The park is saved; its ground pictures are being fetched. */
+  | { kind: "ground" };
+
+/** Which pictures of the ground a park has, and the box they cover. */
+export interface Ground {
+  bbox: BBox;
+  fetchedAt: string;
+  relief: boolean;
+  aerial: boolean;
+}
 
 export const api = {
   searchParks: (query: string) => invoke<Candidate[]>("search_parks", { query }),
@@ -66,6 +78,10 @@ export const api = {
   },
   listParks: () => invoke<ParkSummary[]>("list_parks"),
   loadPark: (id: string) => invoke<Park>("load_park", { id }),
+  /** None for a park downloaded before there were ground pictures, or outside the United States. */
+  groundInfo: (parkId: string) => invoke<Ground | null>("ground_info", { parkId }),
+  /** A ground picture's JPEG. */
+  groundPicture: (parkId: string, kind: GroundKind) => invoke<ArrayBuffer>("ground_picture", { parkId, kind }),
   listTrips: () => invoke<TripEntry[]>("list_trips"),
   loadTrip: (file: string) => invoke<Trip>("load_trip", { file }),
   createTrip: (parkId: string, date: string, title: string) => invoke<TripFile>("create_trip", { parkId, date, title }),

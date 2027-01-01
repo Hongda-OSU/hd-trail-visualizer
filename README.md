@@ -21,6 +21,7 @@ Work in progress: parks, the hand-drawn map, drawing trips and exporting picture
 - Map drawing: rough.js (SVG), d3-zoom
 - Core: Rust (park search, download and simplification, routing along trails, GPX tracks, trip files)
 - Map data: OpenStreetMap via Nominatim, Photon and Overpass
+- Ground pictures for the dark and satellite map looks: terrain shading and aerial photos from the USGS National Map, fetched with each park download; United States only, and a park without them is drawn on flat paper
 - Map fonts: Patrick Hand and ZCOOL KuaiLe (SIL Open Font License), bundled in `src/assets/fonts`; harfbuzzjs cuts them down to embed in exported SVGs
 - Export: the SVG is drawn into a canvas for PNG; Tauri's dialog and clipboard plugins save and copy it
 
@@ -68,6 +69,6 @@ To export a trip, click the export button at the top right; it needs at least on
 
 To get Apple Watch tracks, open the Health app on the iPhone, tap your picture, choose Export All Health Data, and send `export.zip` to the Mac. Each workout's track is a `.gpx` file in `apple_health_export/workout-routes/`. The zip holds all your health data, so delete it once the tracks are imported.
 
-Parks and trips are stored in `~/Library/Application Support/hd-trail-visualizer/`. To delete a trip, quit the app and remove its file from `trips/`.
+Parks and trips are stored in `~/Library/Application Support/hd-trail-visualizer/`, and each park's ground pictures in `ground/` there. To delete a trip, quit the app and remove its file from `trips/`.
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License. Terrain shading and aerial photos are from the [USGS National Map](https://www.usgs.gov/programs/national-geospatial-program/national-map), in the public domain.

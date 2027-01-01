@@ -11,6 +11,7 @@ import type { Park } from "../map/types";
 import { Button, Icon, ui } from "../ui";
 import { colors, layout } from "../tokens.stylex";
 import { DownloadStatus } from "./DownloadStatus";
+import { LookSwitch } from "./LookSwitch";
 import { MapCanvas } from "./MapCanvas";
 import { ParkInfo } from "./ParkInfo";
 
@@ -150,6 +151,7 @@ export function ParkMap({
             <DownloadStatus download={dl} oneLine />
           </div>
         )}
+        <LookSwitch />
         <Button
           variant="ghost"
           disabled={!!dl && !dl.error}

@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { renderBaseMap, trailName } from "./basemap";
+import { groundMarkup, renderBaseMap, trailName } from "./basemap";
 import { TrailIndex } from "./hit";
 import { expandBBox, makeProjection } from "./projection";
-import { crayon } from "./styles";
+import { aerial, crayon, forest } from "./styles";
 import type { BBox, FeatureProps, LngLat, Park } from "./types";
 
 const park: Park = {
@@ -227,6 +227,46 @@ describe("renderBaseMap", () => {
       expect(Math.abs(other.proj.width - one.proj.width * zoom)).toBeLessThanOrEqual(1);
       expect(sizes(other.svg)).toEqual(sizes(one.svg));
     }
+  });
+});
+
+describe("a picture of the ground", () => {
+  const picture = { href: "blob:ground", bbox: frame };
+
+  it("is left out by a style that has no use for one", () => {
+    expect(renderBaseMap(park, frame, crayon, { ground: picture }).svg).toBe(renderBaseMap(park, frame, crayon).svg);
+  });
+
+  it("takes the paper's place under the lines, across the box it covers", () => {
+    const { svg, proj } = renderBaseMap(park, frame, forest, { ground: picture });
+    expect(svg).not.toContain(`fill="${forest.paper}"/><g clip-path`);
+    // The frame's far corner, to two decimals as every number is.
+    const [w, h] = proj.project([frame[2], frame[1]]).map((n) => Math.round(n * 100) / 100);
+    const image = `<image href="blob:ground" x="0" y="0" width="${w}" height="${h}"`;
+    expect(svg).toContain(`fill="${forest.ground!.under}"/>${image}`);
+    expect(svg).toContain('opacity="0.5" style="mix-blend-mode:multiply"/><g data-layer="water">');
+  });
+
+  it("shows through the satellite look's lakes and roads, under a wash", () => {
+    const { svg } = renderBaseMap(park, frame, aerial, { ground: picture });
+    expect(svg).toContain(`fill="${aerial.ground!.veil!.fill}" opacity="0.4"/><g data-layer="water" opacity="0.55">`);
+    expect(svg).toContain('<g data-layer="roads" opacity="0.8">');
+    // Without its photo the look has its paper and solid lines.
+    const bare = renderBaseMap(park, frame, aerial).svg;
+    expect(bare).toContain(`fill="${aerial.paper}"/><g clip-path`);
+    expect(bare).toContain('<g data-layer="water">');
+  });
+
+  it("is left to the caller when the caller lays it", () => {
+    const { svg, proj } = renderBaseMap(park, frame, forest, { zoom: 2, ground: { ...picture, laid: true } });
+    expect(svg).not.toContain("<image");
+    expect(svg).toContain('<g clip-path="url(#map-clip)"><g data-layer="water">');
+    // Laid at zoom 1 under a map drawn at any zoom.
+    const one = makeProjection(frame);
+    const [w] = one.project([frame[2], frame[1]]).map((n) => Math.round(n * 100) / 100);
+    expect(proj.width).toBeGreaterThan(one.width * 1.9);
+    expect(groundMarkup(forest, one, picture)).toContain(`<image href="blob:ground" x="0" y="0" width="${w}"`);
+    expect(groundMarkup(crayon, one, picture)).toBe("");
   });
 });
 

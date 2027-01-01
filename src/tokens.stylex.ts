@@ -1,9 +1,9 @@
 // Design tokens for the app chrome: colours, shadows and fixed sizes.
-// Dark only, whatever the system appearance, so the cream map stands
-// out. The palette is Sanzo Wada's combination 343 (Ivory Buff, Burnt
-// Sienna, Deep Grayish Olive, Vandar Poel's Blue) turned dark: olive
-// grounds and ivory text. Its sienna is the map's walk orange and its
-// blue the map's drive blue. The map's own colours live in src/map/styles/.
+// Dark only, whatever the system appearance. The palette is Sanzo Wada's
+// combination 343 (Ivory Buff, Burnt Sienna, Deep Grayish Olive, Vandar
+// Poel's Blue) turned dark: olive grounds and ivory text. Its sienna is
+// the map's walk orange and its blue the map's drive blue. The map's own
+// colours live in src/map/styles/; its light look borrows `muted` as paper.
 import * as stylex from "@stylexjs/stylex";
 
 export const colors = stylex.defineVars({
@@ -30,7 +30,6 @@ export const colors = stylex.defineVars({
   /** Reads at 4.5:1 on the window, bars, dialogs and cards. */
   danger: "#f47c70",
   hover: "rgba(255, 255, 255, 0.07)",
-  paper: "#fbf7ee",
 });
 
 export const shadows = stylex.defineVars({

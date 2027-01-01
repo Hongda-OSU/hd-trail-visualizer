@@ -35,6 +35,7 @@ const styles = stylex.create({
 /** Which server is being asked, or that every one was busy and it waits to try again. */
 function progressText(p: DownloadProgress | undefined, seconds: number): string {
   if (!p) return `正在下载步道、湖和道路… ${seconds} 秒`;
+  if (p.kind === "ground") return `正在下载地形和航拍图… ${seconds} 秒`;
   if (p.kind === "waiting") return `服务器都忙，${p.seconds} 秒后第 ${p.attempt} 次尝试… 已用 ${seconds} 秒`;
   const from = `正在从 ${p.server} 下载`;
   if (p.attempt === 1) return `${from}步道、湖和道路… ${seconds} 秒`;

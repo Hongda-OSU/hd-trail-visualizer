@@ -7,12 +7,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import * as stylex from "@stylexjs/stylex";
 import { select } from "d3-selection";
 import { zoom, zoomIdentity, zoomTransform, type D3ZoomEvent, type ZoomBehavior } from "d3-zoom";
-import { renderBaseMap, trailName } from "../map/basemap";
+import { groundMarkup, renderBaseMap, trailName } from "../map/basemap";
 import { TrailIndex } from "../map/hit";
 import { expandBBox, makeProjection } from "../map/projection";
-import { crayon } from "../map/styles";
+import { isDark } from "../map/styles";
 import type { TripDrawing } from "../map/trip";
 import type { BBox, LngLat, Park } from "../map/types";
+import { useGround } from "../hooks/useGround";
+import { useLook } from "../hooks/useLook";
 import { colors } from "../tokens.stylex";
 
 const DOWNLOAD_MARGIN_M = 500;
@@ -103,8 +105,9 @@ const styles = stylex.create({
     flexBasis: "auto",
     minHeight: 0,
     overflow: "hidden",
-    backgroundColor: colors.paper,
   },
+  // Past the park's frame the look's paper goes on.
+  ground: (paper: string) => ({ backgroundColor: paper }),
   // For a page with no footer to carry the attribution.
   credit: {
     position: "absolute",
@@ -118,6 +121,7 @@ const styles = stylex.create({
     fontSize: 11,
     pointerEvents: "none",
   },
+  creditOnDark: { backgroundColor: "rgba(37, 34, 27, 0.86)", color: colors.text },
   svg: { display: "block", width: "100%", height: "100%", cursor: "grab" },
   picking: { cursor: "crosshair" },
   panning: { cursor: "grab" },
@@ -128,13 +132,15 @@ const styles = stylex.create({
     paddingBlock: 4,
     paddingInline: 8,
     borderRadius: 6,
-    // Dark on the cream map, like the chrome around it.
+    // Dark on a light map, like the chrome around it.
     backgroundColor: colors.window,
     color: colors.text,
     fontSize: 12,
     whiteSpace: "nowrap",
     transform: "translate(12px, -130%)",
   },
+  // Light on a dark map, where the chrome's own dark would not show.
+  tipOnDark: { backgroundColor: colors.text, color: colors.window },
 });
 
 interface Hover {
@@ -192,6 +198,14 @@ export function MapCanvas({
   // How big handles and dots show, set as the map is drawn so they shrink with it.
   const [ink, setInk] = useState(1);
   const tripRef = useRef(trip);
+  const [picked] = useLook();
+  // The look as this park can show it, with its picture of the ground once that is read.
+  const { look, ground } = useGround(park, picked);
+  // Read as the map is drawn; a new look or picture redraws without refitting.
+  const lookRef = useRef({ look, ground });
+  const dark = isDark(look);
+  // Whose picture it is, beside the map's own attribution.
+  const pictureCredit = ground && (look.ground?.kind === "aerial" ? "影像 USGS" : "地形 USGS");
   // Read by the zoom behaviour, which is set up once per park.
   const tracing = useRef(false);
   const space = useRef(false);
@@ -208,6 +222,8 @@ export function MapCanvas({
   // Zoom 1's pixels: the zoom transform, hit testing and the hover line
   // work in them whatever zoom the map is drawn at.
   const proj = useMemo(() => makeProjection(frame), [frame]);
+  // Laid once under the lines, in zoom 1's pixels, and left there as they are redrawn.
+  const groundSvg = useMemo(() => (ground ? groundMarkup(look, proj, ground) : ""), [look, proj, ground]);
   const index = useMemo(() => new TrailIndex(park, proj), [park, proj]);
   const hovered = useMemo(() => {
     const f = hover && park.features.find((f) => f.id === hover.id);
@@ -247,7 +263,11 @@ export function MapCanvas({
       const { byZoom } = drawn.current;
       let markup = byZoom.get(z);
       if (markup === undefined) {
-        markup = renderBaseMap(park, frame, crayon, { zoom: z, trip: tripRef.current }).svg;
+        markup = renderBaseMap(park, frame, lookRef.current.look, {
+          zoom: z,
+          trip: tripRef.current,
+          ground: lookRef.current.ground && { ...lookRef.current.ground, laid: true },
+        }).svg;
         byZoom.set(z, markup);
       }
       setDrawing((d) => (d?.zoom === z && d.svg === markup ? d : { zoom: z, svg: markup }));
@@ -314,6 +334,14 @@ export function MapCanvas({
     drawAt(zoomTransform(svgRef.current!).k);
     setStroke(null);
   }, [trip, drawAt]);
+
+  // Another look redraws where the map is now, too.
+  useLayoutEffect(() => {
+    if (lookRef.current.look === look && lookRef.current.ground === ground) return;
+    lookRef.current = { look, ground };
+    drawn.current = { trip: drawn.current.trip, byZoom: new Map() };
+    drawAt(zoomTransform(svgRef.current!).k);
+  }, [look, ground, drawAt]);
 
   useLayoutEffect(() => {
     tracing.current = !!onStroke || !!onErase;
@@ -505,7 +533,7 @@ export function MapCanvas({
   };
 
   return (
-    <div {...stylex.props(styles.root)}>
+    <div {...stylex.props(styles.root, styles.ground(look.paper))}>
       <svg
         ref={svgRef}
         onClick={onClick}
@@ -522,13 +550,14 @@ export function MapCanvas({
         {...stylex.props(styles.svg, (onPick || onStroke || onErase) && styles.picking, spaceHeld && styles.panning)}
       >
         <g ref={viewRef}>
+          {groundSvg && <g dangerouslySetInnerHTML={{ __html: groundSvg }} />}
           {drawing && <g transform={`scale(${1 / drawing.zoom})`} dangerouslySetInnerHTML={{ __html: drawing.svg }} />}
           {[...lit, ...(hovered ? [hovered] : [])].map((line, i) => (
             <polyline
               key={i}
               points={line.map((p) => p.join(",")).join(" ")}
               fill="none"
-              stroke={crayon.walk.stroke}
+              stroke={look.walk.stroke}
               strokeOpacity={0.55}
               strokeWidth={5}
               strokeLinecap="round"
@@ -540,7 +569,7 @@ export function MapCanvas({
             <polyline
               points={stroke.map((p) => p.join(",")).join(" ")}
               fill="none"
-              stroke={crayon.walk.stroke}
+              stroke={look.walk.stroke}
               strokeOpacity={0.7}
               strokeWidth={3}
               strokeLinecap="round"
@@ -553,7 +582,7 @@ export function MapCanvas({
             <path
               d={`M${rub.map((p) => p.join(" ")).join("L")}${rub.length === 1 ? "h0.001" : ""}`}
               fill="none"
-              stroke={crayon.paper}
+              stroke={look.paper}
               strokeOpacity={0.75}
               strokeWidth={2 * ERASE_PX}
               strokeLinecap="round"
@@ -564,7 +593,7 @@ export function MapCanvas({
           {onErase && eraser && !spaceHeld && (
             <path
               d={`M${eraser.join(" ")}h0.001`}
-              stroke={crayon.ink}
+              stroke={look.ink}
               strokeOpacity={0.2}
               strokeWidth={2 * ERASE_PX}
               strokeLinecap="round"
@@ -611,9 +640,13 @@ export function MapCanvas({
           })}
         </g>
       </svg>
-      {credit && <span {...stylex.props(styles.credit)}>© OpenStreetMap contributors</span>}
+      {(credit || pictureCredit) && (
+        <span {...stylex.props(styles.credit, dark && styles.creditOnDark)}>
+          {[credit && "© OpenStreetMap contributors", pictureCredit].filter(Boolean).join(" · ")}
+        </span>
+      )}
       {hover?.name && (
-        <div {...stylex.props(styles.tip)} style={{ left: hover.x, top: hover.y }}>
+        <div {...stylex.props(styles.tip, dark && styles.tipOnDark)} style={{ left: hover.x, top: hover.y }}>
           {hover.name}
         </div>
       )}

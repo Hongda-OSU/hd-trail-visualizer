@@ -1,5 +1,6 @@
 mod export;
 mod gpx;
+mod ground;
 mod park;
 mod routing;
 mod store;
@@ -9,10 +10,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ground::Ground;
 use park::{Candidate, Park, ParkSummary, Progress};
 use routing::{Coord, Graph, Routed};
 use tauri::image::Image;
-use tauri::ipc::{Channel, InvokeBody, Request};
+use tauri::ipc::{Channel, InvokeBody, Request, Response};
 use tauri::menu::{Menu, MenuItem, MenuItemKind};
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent, Wry};
@@ -75,7 +77,23 @@ async fn download_park(
     .await?;
     // A park open while it re-downloads routes on the new data.
     graph.forget(&summary.id);
+    // The park is usable without its ground pictures: a failure here
+    // only leaves its map on flat paper.
+    let _ = on_progress.send(Progress::Ground);
+    let _ = ground::download(&summary.id, summary.bbox).await;
     Ok(summary)
+}
+
+/// Which ground pictures a park has, if any.
+#[tauri::command]
+fn ground_info(park_id: String) -> Result<Option<Ground>, String> {
+    ground::info(&park_id)
+}
+
+/// A ground picture's JPEG bytes, raw.
+#[tauri::command]
+fn ground_picture(park_id: String, kind: ground::Kind) -> Result<Response, String> {
+    ground::picture(&park_id, kind).map(Response::new)
 }
 
 #[tauri::command]
@@ -350,6 +368,8 @@ pub fn run() {
             download_park,
             list_parks,
             load_park,
+            ground_info,
+            ground_picture,
             route,
             match_stroke,
             read_gpx,

@@ -61,6 +61,43 @@ export interface BaseMapOptions {
   zoom?: number;
   /** Where names and step numbers must not go: an export's scale bar, say. */
   avoid?: Box[];
+  /** The picture the style's `ground` asks for; without it the map is on its paper. */
+  ground?: GroundPicture;
+}
+
+/** A picture of the ground and the box it covers. */
+export interface GroundPicture {
+  href: string;
+  bbox: BBox;
+  /** The caller lays the picture under the map itself, with `groundMarkup`, so redrawing the lines leaves it be. */
+  laid?: boolean;
+}
+
+/**
+ * The ground a style with a `ground` draws in place of its paper: its
+ * colour, the picture, a wash over it. In `proj`'s pixels, which a
+ * caller that lays it under a map drawn at another zoom chooses.
+ */
+export function groundMarkup(style: MapStyle, proj: Projection, picture: GroundPicture): string {
+  const g = style.ground;
+  if (!g) return "";
+  const [x0, y0] = proj.project([picture.bbox[0], picture.bbox[3]]);
+  const [x1, y1] = proj.project([picture.bbox[2], picture.bbox[1]]);
+  const whole = { x: 0, y: 0, width: proj.width, height: proj.height };
+  return (
+    `<rect${attrs({ ...whole, fill: g.under })}/>` +
+    `<image${attrs({
+      href: picture.href,
+      x: x0,
+      y: y0,
+      width: x1 - x0,
+      height: y1 - y0,
+      preserveAspectRatio: "none",
+      opacity: g.opacity < 1 ? g.opacity : undefined,
+      style: g.multiply ? "mix-blend-mode:multiply" : undefined,
+    })}/>` +
+    (g.veil ? `<rect${attrs({ ...whole, fill: g.veil.fill, opacity: g.veil.opacity })}/>` : "")
+  );
 }
 
 export function routeLabel(r: Route): string | null {
@@ -347,14 +384,19 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
   }
   const placed = placeLabels(style, labels, W, H, [...(trip?.avoid ?? []), ...(options.avoid ?? [])], trip?.keepOff);
 
+  // On a picture of the ground, lakes and roads may let it show through.
+  const onGround = options.ground ? style.ground : undefined;
+  const paper = onGround ? "" : `<rect${attrs({ x: 0, y: 0, width: W, height: H, fill: style.paper })}/>`;
+  const picture = options.ground && !options.ground.laid ? groundMarkup(style, proj, options.ground) : "";
   const svg =
     `<g class="basemap">` +
     `<defs><clipPath id="map-clip"><rect${attrs({ x: 0, y: 0, width: W, height: H })}/></clipPath></defs>` +
-    `<rect${attrs({ x: 0, y: 0, width: W, height: H, fill: style.paper })}/>` +
+    paper +
     `<g clip-path="url(#map-clip)">` +
-    `<g data-layer="water">${water.join("")}</g>` +
+    picture +
+    `<g${attrs({ "data-layer": "water", opacity: onGround?.waterOpacity })}>${water.join("")}</g>` +
     `<g data-layer="rivers">${rivers.join("")}</g>` +
-    `<g data-layer="roads">${roads.join("")}</g>` +
+    `<g${attrs({ "data-layer": "roads", opacity: onGround?.roadOpacity })}>${roads.join("")}</g>` +
     `<g data-layer="trails">${trails.join("")}</g>` +
     (trip ? `<g data-layer="trip">${trip.lines}</g>` : "") +
     `<g data-layer="labels">${placed.join("")}</g>` +

@@ -35,7 +35,7 @@ const NOMINATIM_URL: &str = "https://nominatim.openstreetmap.org/search";
 const PHOTON_URL: &str = "https://photon.komoot.io/api/";
 const USER_AGENT: &str = "hd-trail-visualizer";
 /// How far past the park boundary to download, in metres.
-const MARGIN_M: f64 = 500.0;
+pub const MARGIN_M: f64 = 500.0;
 
 pub const TRAIL_HIGHWAYS: &[&str] = &["path", "footway", "track", "bridleway", "steps", "cycleway"];
 pub const ROAD_HIGHWAYS: &[&str] = &[
@@ -335,6 +335,8 @@ pub enum Progress {
     Trying { server: String, attempt: u32 },
     /// No server answered; round `attempt` starts in `seconds`.
     Waiting { seconds: u64, attempt: u32 },
+    /// The park is saved; its ground pictures are being fetched.
+    Ground,
 }
 
 fn host(url: &str) -> &str {
@@ -490,7 +492,7 @@ fn is_trail(f: &Value) -> bool {
 }
 
 /// Grows `[w, s, e, n]` by `m` metres on every side.
-fn expand([w, s, e, n]: [f64; 4], m: f64) -> [f64; 4] {
+pub fn expand([w, s, e, n]: [f64; 4], m: f64) -> [f64; 4] {
     let dlat = m / 111_320.0;
     let dlon = dlat / ((s + n) / 2.0).to_radians().cos();
     [w - dlon, s - dlat, e + dlon, n + dlat]

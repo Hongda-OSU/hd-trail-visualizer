@@ -7,14 +7,15 @@ import { useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { api, day, errorText, osmIdOf } from "../api";
 import type { Parks } from "../hooks/useParks";
+import { useLook } from "../hooks/useLook";
 import { useTripEditor } from "../hooks/useTripEditor";
 import { finishedSteps } from "../map/export";
-import { crayon } from "../map/styles";
 import type { LngLat, Park, Pin } from "../map/types";
 import { canPlace, canTrace, drawable } from "../tripEdit";
 import { Button, Dialog, Icon, ui } from "../ui";
 import { DownloadStatus } from "./DownloadStatus";
 import { ExportView } from "./ExportView";
+import { LookSwitch } from "./LookSwitch";
 import { MapCanvas, type Handle, type Mark } from "./MapCanvas";
 import { mapPage } from "./ParkMap";
 import { StepList } from "./StepList";
@@ -43,6 +44,8 @@ export function TripView({
   onBack: () => void;
 }) {
   const editor = useTripEditor(file);
+  // Handles and dots take the colours of the look the map is shown in.
+  const [look] = useLook();
   const { trip, steps, undo, flush } = editor;
   const [park, setPark] = useState<Park | null>(null);
   const [parkError, setParkError] = useState<string | null>(null);
@@ -94,9 +97,9 @@ export function TripView({
   const movable = !picking && current && canPlace(current) && !canTrace(current) ? current : undefined;
   const pin = editor.pins.find((p) => p.id === editor.selectedPin);
   const handles = useMemo<Handle[]>(() => {
-    if (pin) return [{ at: pin.lngLat, color: crayon.ink }];
-    return movable?.points.map((at) => ({ at, color: crayon[movable.mode].stroke })) ?? [];
-  }, [movable, pin]);
+    if (pin) return [{ at: pin.lngLat, color: look.ink }];
+    return movable?.points.map((at) => ({ at, color: look[movable.mode].stroke })) ?? [];
+  }, [movable, pin, look]);
   const { dragPoint, dragPin } = editor;
   const onDragHandle = useMemo(() => {
     if (pin) return (_: number, at: LngLat, _snapM: number, done: boolean) => dragPin(at, done);
@@ -110,8 +113,8 @@ export function TripView({
     () =>
       steps
         .filter((s) => s.input === "points" && ((!drawable(s) && s !== movable) || s === rubbing))
-        .flatMap((s) => s.points.map((at) => ({ at, color: crayon[s.mode].stroke }))),
-    [steps, movable, rubbing],
+        .flatMap((s) => s.points.map((at) => ({ at, color: look[s.mode].stroke }))),
+    [steps, movable, rubbing, look],
   );
   let onPick;
   if (editor.placingPin) onPick = editor.addPin;
@@ -242,6 +245,7 @@ export function TripView({
             </span>
           )}
         </div>
+        <LookSwitch />
         <Button disabled={!editor.canUndo} title="撤销（⌘Z）" onClick={undo}>
           <Icon name="undo" />
           撤销
