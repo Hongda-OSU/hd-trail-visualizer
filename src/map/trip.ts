@@ -4,14 +4,16 @@
 import { along, distToSegment, inside, type XY } from "./geometry";
 import { overlaps, type Label, type Spot } from "./labels";
 import type { Projection } from "./projection";
+import { STAMP, placeStamps, renderStamps, stampRoom, type Stamp, type StampOptions } from "./stamps";
 import type { MapStyle } from "./styles";
 import { ASCENT, DESCENT, attrs, fontFamily, type Box, type Pen } from "./svg";
-import type { Pin, Step } from "./types";
+import type { Photo, Pin, Step } from "./types";
 
 /** What the map draws of a trip; an editor's unsaved steps draw too. */
 export interface TripDrawing {
   steps: Step[];
   pins: Pin[];
+  photos?: Photo[];
 }
 
 /** A step number's circle across. */
@@ -47,9 +49,13 @@ export interface TripLayers {
   marks: string;
   /** Pins' names and notes, to place before the map's own names. */
   labels: Label[];
-  /** Where names must not go: step numbers and pin dots. */
+  /** The photos' stamps and the lines to their places, drawn last. */
+  stamps: string;
+  /** Where each photo's stamp is, in the photos' order. */
+  placed: Stamp[];
+  /** Where names must not go: step numbers, pin dots and stamps. */
   avoid: Box[];
-  /** Points along the steps' lines, which names must not cross. */
+  /** Points along the steps' lines and the stamps' lines, which names must not cross. */
   keepOff: XY[];
 }
 
@@ -173,7 +179,8 @@ function distToRing(p: XY, ring: XY[]): number {
  * `lakes`: the water on the map, its outlines in the map's pixels.
  * `keepClear`: where step numbers must not go, such as an export's
  * scale bar. `nameScale`: how much bigger than usual pins' names and
- * notes are drawn. `numberScale`: the same for step numbers.
+ * notes are drawn. `numberScale`: the same for step numbers. `stamps`:
+ * how the trip's photos are drawn.
  */
 export function renderTrip(
   trip: TripDrawing,
@@ -184,6 +191,7 @@ export function renderTrip(
   keepClear: Box[] = [],
   nameScale = 1,
   numberScale = 1,
+  stamps: StampOptions = {},
 ): TripLayers {
   const R = style.roughness;
   const badge = BADGE * numberScale;
@@ -288,16 +296,35 @@ export function renderTrip(
     return `${circle}<text${text}>${n}</text>`;
   });
 
+  const avoid = [...badges.map((b) => box(b.at, badge / 2)), ...dotsAt.map((p) => box(p, PIN_DOT / 2 + 2))];
+  const keepOff = steps.flatMap((s) => {
+    if (!s) return [];
+    if (s.step.mode === "walk") return sample(s.path);
+    const [a, b] = [s.path[0], s.path[s.path.length - 1]];
+    return arcPoints(a, driveArc(a, b).apex, b);
+  });
+
+  // Stamps last: they take what room the lines, numbers and pins leave,
+  // and a trip without photos draws as it did before there were any.
+  const photos = trip.photos ?? [];
+  const size = stamps.size ?? STAMP;
+  const placed = placeStamps(
+    photos,
+    proj.project,
+    size,
+    keepOff,
+    [...avoid, ...keepClear],
+    [0, 0, proj.width, proj.height],
+  );
+  const room = stampRoom(placed, size);
+
   return {
     lines: lines.join(""),
     marks: dots.join("") + numbers.join(""),
     labels: trip.pins.map((p, i) => pinLabel(style, p, pinsAt[i], onLake[i], nameScale)).filter((l): l is Label => !!l),
-    avoid: [...badges.map((b) => box(b.at, badge / 2)), ...dotsAt.map((p) => box(p, PIN_DOT / 2 + 2))],
-    keepOff: steps.flatMap((s) => {
-      if (!s) return [];
-      if (s.step.mode === "walk") return sample(s.path);
-      const [a, b] = [s.path[0], s.path[s.path.length - 1]];
-      return arcPoints(a, driveArc(a, b).apex, b);
-    }),
+    stamps: photos.length ? renderStamps(photos, placed, style, pen, { ...stamps, size }) : "",
+    placed,
+    avoid: [...avoid, ...room.boxes],
+    keepOff: [...keepOff, ...room.points],
   };
 }

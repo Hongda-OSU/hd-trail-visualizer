@@ -4,6 +4,7 @@
 
 import { clipRing, inSmallNetwork, length, pointAt, simplify, type XY } from "./geometry";
 import { PX_PER_M, makeProjection, type Projection } from "./projection";
+import type { Stamp, StampOptions } from "./stamps";
 import type { MapStyle } from "./styles";
 import { placeLabels, type Label, type Spot } from "./labels";
 import { ASCENT, DESCENT, Pen, attrs, textWidth, type Box } from "./svg";
@@ -46,6 +47,8 @@ export interface BaseMap {
   /** A `<g>` holding the whole map, clipped to the frame. */
   svg: string;
   proj: Projection;
+  /** Where each of the trip's photos has its stamp, in their order. */
+  stamps: Stamp[];
 }
 
 export interface BaseMapOptions {
@@ -76,8 +79,10 @@ export interface BaseMapOptions {
    * than an export prints them. Default 1.
    */
   numberScale?: number;
-  /** Where names and step numbers must not go: an export's scale bar, say. */
+  /** Where names, step numbers and stamps must not go: an export's scale bar, say. */
   avoid?: Box[];
+  /** How the trip's photos are drawn: their size and their pictures. */
+  stamps?: StampOptions;
   /** The picture the style's `ground` asks for; without it the map is on its paper. */
   ground?: GroundPicture;
 }
@@ -361,7 +366,17 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
 
   const trip =
     options.trip &&
-    renderTrip(options.trip, proj, style, pen, waterRings, options.avoid, nameScale, options.numberScale);
+    renderTrip(
+      options.trip,
+      proj,
+      style,
+      pen,
+      waterRings,
+      options.avoid,
+      nameScale,
+      options.numberScale,
+      options.stamps,
+    );
 
   // Names, most important first, each once: the trip's pins, the trails
   // it walks, the park's routes, then lakes, within each the biggest
@@ -440,6 +455,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     (trip ? `<g data-layer="trip">${trip.lines}</g>` : "") +
     `<g data-layer="labels">${placed.join("")}</g>` +
     (trip ? `<g data-layer="marks">${trip.marks}</g>` : "") +
+    (trip?.stamps ? `<g data-layer="stamps">${trip.stamps}</g>` : "") +
     `</g></g>`;
-  return { svg, proj };
+  return { svg, proj, stamps: trip?.placed ?? [] };
 }
