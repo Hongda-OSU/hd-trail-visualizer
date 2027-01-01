@@ -55,11 +55,15 @@ export function useParks() {
     [refresh],
   );
 
-  const dismiss = useCallback((osmId: string) => {
-    setDownloads((d) => without(d, osmId));
+  /** Forgets the downloads that failed, whose message would else stay until the app quits. */
+  const clearFailed = useCallback(() => {
+    setDownloads((d) => {
+      const failed = Object.keys(d).filter((osmId) => d[osmId].error);
+      return failed.length ? failed.reduce(without, d) : d;
+    });
   }, []);
 
-  return { parks, listError, downloads, revisions, download, dismiss };
+  return { parks, listError, downloads, revisions, download, clearFailed };
 }
 
 export type Parks = ReturnType<typeof useParks>;

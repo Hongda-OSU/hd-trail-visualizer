@@ -86,20 +86,33 @@ export function TripView({
 
   // ⌘Z undoes an edit on the map, and Esc stops waiting for a click to
   // split a walk or place a pin, or puts away a tool; in a text box ⌘Z
-  // undoes the typing, and under a dialog both wait. On the export page
+  // undoes the typing, and under a dialog both wait. A text box nothing
+  // was typed in has nothing to undo, so there ⌘Z undoes on the map: a
+  // pin just placed has the focus in its empty name. On the export page
   // Esc goes back to editing.
   const { cancelPick } = editor;
   useEffect(() => {
+    const typedIn = new WeakSet<Element>();
+    const onInput = (e: Event) => {
+      if (e.target instanceof Element) typedIn.add(e.target);
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof Element && e.target.closest("input, textarea, select, dialog")) return;
+      const undoes = e.metaKey && !e.shiftKey && e.key.toLowerCase() === "z";
+      const box = e.target instanceof Element ? e.target.closest("input, textarea, select, dialog") : null;
+      const untouched = !!box?.matches("input, textarea") && !box.closest("dialog") && !typedIn.has(box);
+      if (box && !(undoes && untouched)) return;
       if (exporting) return e.key === "Escape" ? setExporting(false) : undefined;
       if (e.key === "Escape") return cancelPick();
-      if (!e.metaKey || e.shiftKey || e.key.toLowerCase() !== "z") return;
+      if (!undoes) return;
       e.preventDefault();
       undo();
     };
+    window.addEventListener("input", onInput);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("input", onInput);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [undo, cancelPick, exporting]);
 
   // The selected step's placed points can be dragged, once it is no

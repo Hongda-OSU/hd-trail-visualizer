@@ -13,6 +13,10 @@ import { canRedraw, planRedraw, redrawLine } from "../tripRedraw";
 import { splitStep } from "../tripSplit";
 
 const SAVE_DELAY_MS = 1000;
+// What a trip not yet open has: the same arrays each time, so a page
+// that watches them does not see a change in every render.
+const NO_STEPS: EditStep[] = [];
+const NO_PINS: Pin[] = [];
 
 /** What undo goes back to. */
 interface Snapshot {
@@ -119,7 +123,11 @@ export function useTripEditor(openFile: string) {
           setRouteError(null);
           apply(s.key, upTo, routed);
         },
-        (e) => setRouteError(errorText(e)),
+        (e) => {
+          // Asked again when the steps next change; left in, the walk would wait for ever.
+          asked.current.delete(upTo);
+          setRouteError(errorText(e));
+        },
       );
     }
   }, [parkId, steps]);
@@ -412,8 +420,8 @@ export function useTripEditor(openFile: string) {
     trip: editing?.trip ?? null,
     /** The trip as its file holds it once saved: complete steps only. */
     asSaved: payload,
-    steps: steps ?? [],
-    pins: pins ?? [],
+    steps: steps ?? NO_STEPS,
+    pins: pins ?? NO_PINS,
     /** The selected step's key. */
     selected: stepKey,
     selectedPin: pinId,

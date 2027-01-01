@@ -12,8 +12,18 @@ const BACK: Record<Section, string> = { all: "概览", trips: "出行", parks: "
 
 export default function App() {
   const parks = useParks();
-  const [view, setView] = useState<View>({ page: "home" });
-  const [section, setSection] = useState<Section>("all");
+  const [view, setViewState] = useState<View>({ page: "home" });
+  const [section, setSectionState] = useState<Section>("all");
+  // A failed download's message lasts until the page it is on is left.
+  const { clearFailed } = parks;
+  const setView = (next: View) => {
+    clearFailed();
+    setViewState(next);
+  };
+  const setSection = (next: Section) => {
+    clearFailed();
+    setSectionState(next);
+  };
   const home = () => setView({ page: "home" });
 
   if (view.page === "park") {

@@ -22,11 +22,12 @@ dist-ssr/
 # FFmpeg sidecar binaries (large; fetched locally, not committed)
 /binaries/
 
-# OpenStreetMap park files are an ODbL derived database, and trips are
-# personal location data: neither is published
+# OpenStreetMap park files are an ODbL derived database, and trips and
+# GPX tracks are personal location data: none of them is published
 parks/
 trips/
 *.osm.json
+*.gpx
 
 # Exports
 *.png
