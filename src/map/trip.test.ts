@@ -201,6 +201,21 @@ describe("a trip on the map", () => {
     for (const name of ["trails", "trip", "marks"]) expect(layer(half, name)).toBe(layer(one, name));
   });
 
+  it("draws step numbers smaller when asked: circle, digit and room kept, and nothing else", () => {
+    const one = renderBaseMap(park, frame, crayon, { trip }).svg;
+    expect(renderBaseMap(park, frame, crayon, { trip, numberScale: 1 }).svg).toBe(one);
+    const half = renderBaseMap(park, frame, crayon, { trip, numberScale: 0.5 }).svg;
+    const digits = (svg: string) =>
+      [...layer(svg, "marks").matchAll(/font-size="([\d.]+)"[^>]*>\d+</g)].map((m) => +m[1]);
+    expect(digits(one)).toHaveLength(trip.steps.length);
+    expect(digits(half)).toEqual(digits(one).map((n) => n / 2));
+    for (const name of ["trails", "trip"]) expect(layer(half, name)).toBe(layer(one, name));
+    const proj = makeProjection(frame);
+    const [big, small] = [1, 0.5].map((n) => renderTrip(trip, proj, crayon, new Pen(), [], [], 1, n).avoid);
+    const across = ([x0, , x1]: number[]) => x1 - x0;
+    trip.steps.forEach((_, i) => expect(across(small[i])).toBeCloseTo(across(big[i]) / 2));
+  });
+
   it("draws a free part of a walk dotted, and does not count it as walked", () => {
     const path: LngLat[] = [
       [-86.25, 39.17],

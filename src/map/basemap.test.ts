@@ -170,6 +170,18 @@ describe("renderBaseMap", () => {
     expect(paths(2, "roads")).toBe(2);
   });
 
+  it("draws what another zoom would when asked, at the size of its own", () => {
+    const draw = (options: { zoom: number; detail?: number }) => renderBaseMap(detailed, frame, crayon, options);
+    const paths = (svg: string, layer: string) =>
+      svg.split(`data-layer="${layer}">`)[1].split("</g>")[0].match(/<path/g)?.length ?? 0;
+    expect(draw({ zoom: 2, detail: 2 }).svg).toBe(draw({ zoom: 2 }).svg);
+    const close = draw({ zoom: 2, detail: 1 });
+    expect(paths(close.svg, "roads")).toBe(0);
+    expect(close.proj.width).toBe(draw({ zoom: 2 }).proj.width);
+    const far = draw({ zoom: 1, detail: 0.5 });
+    expect(paths(far.svg, "trails")).toBe(paths(draw({ zoom: 1 }).svg, "trails") - 1);
+  });
+
   it("names routes and lakes, and other trails only in a park without routes", () => {
     const at = (zoom: number, p = detailed) => renderBaseMap(p, frame, crayon, { zoom }).svg;
     for (const zoom of [0.25, 1, 4]) {

@@ -60,11 +60,22 @@ export interface BaseMapOptions {
    */
   zoom?: number;
   /**
+   * The zoom that decides what is drawn, for a caller that shows the
+   * map smaller than it is drawn: what would be too small to see there
+   * is left out all the same. Default `zoom`.
+   */
+  detail?: number;
+  /**
    * How much bigger than usual names are drawn: trails, lakes, pins and
    * their notes. The app shows the map smaller or bigger than drawn and
    * sets this so names show at one size at any zoom. Default 1.
    */
   nameScale?: number;
+  /**
+   * The same for a trip's step numbers, which the app shows smaller
+   * than an export prints them. Default 1.
+   */
+  numberScale?: number;
   /** Where names and step numbers must not go: an export's scale bar, say. */
   avoid?: Box[];
   /** The picture the style's `ground` asks for; without it the map is on its paper. */
@@ -232,6 +243,7 @@ function walkedNames(park: Park, trails: Line[], walked: Set<string>, project: (
 export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options: BaseMapOptions = {}): BaseMap {
   const pen = options.pen ?? new Pen();
   const zoom = options.zoom ?? 1;
+  const detail = options.detail ?? zoom;
   const nameScale = options.nameScale ?? 1;
   const [routeSize, lakeSize, trailSize] = [ROUTE_SIZE, LAKE_SIZE, TRAIL_SIZE].map((n) => n * nameScale);
   const offset = LABEL_OFFSET * nameScale;
@@ -239,7 +251,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
   const { project, width: W, height: H } = proj;
   const path = (coords: LngLat[]): XY[] => {
     const pts = coords.map(project);
-    return zoom < 1 ? simplify(pts, SIMPLIFY_PX) : pts;
+    return detail < 1 ? simplify(pts, SIMPLIFY_PX) : pts;
   };
   const R = style.roughness;
   const visible = park.features.filter((f) => {
@@ -250,7 +262,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
   const visibleLines = visible.filter((f): f is Line => f.geometry.type === "LineString");
   const onRoute = new Set(park.routes.flatMap((r) => r.wayIds));
   const small = new Set<string>();
-  if (zoom < 1) {
+  if (detail < 1) {
     const kinds = [
       (f: Feature) => f.properties.waterway === "stream",
       (f: Feature) => isTrail(f) && !onRoute.has(f.id),
@@ -277,7 +289,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
   for (const f of visible) {
     if (f.geometry.type !== "Polygon" || f.properties.natural !== "water") continue;
     const [outer, ...holes] = f.geometry.coordinates;
-    if (zoom < 1 && smallerThan(outer.map(project), MIN_WATER_PX)) continue;
+    if (detail < 1 && smallerThan(outer.map(project), MIN_WATER_PX)) continue;
     const ring = path(outer);
     waterRings.push({ name: f.properties.name, ring });
     if (f.properties.name) lakes.push({ name: f.properties.name, ring });
@@ -309,7 +321,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     }
   }
 
-  const waterways = zoom > 1 ? [...WATERWAYS, ...MINOR_WATERWAYS] : WATERWAYS;
+  const waterways = detail > 1 ? [...WATERWAYS, ...MINOR_WATERWAYS] : WATERWAYS;
   const rivers = lines((f) => waterways.includes(f.properties.waterway ?? "")).map((f) =>
     pen.linearPath(path(f.geometry.coordinates), {
       stroke: style.river.stroke,
@@ -318,7 +330,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     }),
   );
 
-  const minorRoads = zoom > 1 ? lines((f) => MINOR_ROADS.includes(f.properties.highway ?? "") && !isMainRoad(f)) : [];
+  const minorRoads = detail > 1 ? lines((f) => MINOR_ROADS.includes(f.properties.highway ?? "") && !isMainRoad(f)) : [];
   const roadLines = [...minorRoads, ...lines(isMainRoad)].map((f) => {
     const scale = isMainRoad(f) ? 1 : 0.5;
     const d = pen.linearDrawable(path(f.geometry.coordinates), {
@@ -347,7 +359,9 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
     });
   });
 
-  const trip = options.trip && renderTrip(options.trip, proj, style, pen, waterRings, options.avoid, nameScale);
+  const trip =
+    options.trip &&
+    renderTrip(options.trip, proj, style, pen, waterRings, options.avoid, nameScale, options.numberScale);
 
   // Names, most important first, each once: the trip's pins, the trails
   // it walks, the park's routes, then lakes, within each the biggest
@@ -395,7 +409,7 @@ export function renderBaseMap(park: Park, frame: BBox, style: MapStyle, options:
   }
   for (const r of routeNames) add(r.text, routeSize, style.muted, lineSpots(r.pieces, routeSize, offset));
   for (const lake of lakes.sort((a, b) => area(b.ring) - area(a.ring))) {
-    if (zoom < 1 && smallerThan(lake.ring, MIN_NAMED_LAKE_PX)) continue;
+    if (detail < 1 && smallerThan(lake.ring, MIN_NAMED_LAKE_PX)) continue;
     add(lake.name, lakeSize, style.water.label, lakeSpots(style, lake.name, lake.ring, lakeSize, offset / 2));
   }
   const trailsByLength = routeNames.length ? [] : [...trailNames].sort((a, b) => total(b[1]) - total(a[1]));

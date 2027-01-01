@@ -53,41 +53,53 @@ function swallowClick() {
 }
 
 /**
- * Zoomed out, lines and handles shrink with the map, as a picture
- * would, down to this share of their size: a whole park in a small
- * window is not covered in full-width lines.
+ * Lines, step numbers and handles show at this share of their drawn
+ * size at every zoom, as names do at theirs: zooming in shows more of
+ * the ground, not a thicker pen. At full size a whole park in a small
+ * window would be covered in lines.
  */
-const MIN_INK = 0.7;
+const INK = 0.7;
 /**
  * Names show at this share of their drawn size in every park and at
  * every zoom: a big park opens far out and a small one close in, and
  * their names should still be one size.
  */
 const NAME_SHARE = 0.85;
+/**
+ * Step numbers show at this share of their drawn size, 22 pixels
+ * across: the digit is then about as big as a route's name.
+ */
+const NUMBER_SHARE = 0.58;
 /** How wide a numbered dot shows, in pixels, and the room kept between two of them. */
 const DOT_PX = 17;
 const DOT_GAP_PX = 1.5;
 /** The most drawings kept for zooms already shown. */
 const MAX_DRAWINGS = 24;
 
-/** How big lines and handles show at a zoom on screen, as a share of their size. */
-function inkAt(k: number): number {
-  return Math.min(1, Math.max(MIN_INK, k));
+/** The zoom to draw the map at for a zoom on screen, so that shown there its lines are at `INK` of their size. */
+function drawZoom(k: number): number {
+  return k / INK;
 }
 
 /**
- * The zoom to draw the map at for a zoom on screen: zoomed out, closer
- * than shown, so it shrinks as `inkAt` says; then the nearest power of
- * √2, so lines show within a fifth of that size.
+ * The zoom that decides what is drawn at a zoom on screen: the one the
+ * map would be drawn at were its lines at full size from zoom 1 up and
+ * at `INK` of it far out, to the nearest power of √2. A park that opens
+ * near zoom 1 draws what M0 drew; from about 0.6 down small things are
+ * left out, and from about 1.2 up minor roads and ditches join.
  */
-function drawZoom(k: number): number {
-  return Math.min(MAX_ZOOM, 2 ** (Math.round(Math.log2(k / inkAt(k)) * 2) / 2));
+function detailZoom(k: number): number {
+  const full = k / Math.min(1, Math.max(INK, k));
+  return 2 ** (Math.round(Math.log2(full) * 2) / 2);
 }
 
 /** How much bigger to draw names at zoom `z` so they show at `NAME_SHARE` of their size at `k` on screen. */
 function nameScale(k: number, z: number): number {
   return Math.round(((NAME_SHARE * z) / k) * 100) / 100;
 }
+
+/** How much smaller to draw step numbers so they show at `NUMBER_SHARE` of their size. */
+const NUMBER_SCALE = Math.round((NUMBER_SHARE / INK) * 100) / 100;
 
 /** Whether two trips draw the same, with each line compared by identity. */
 function sameDrawing(a: TripDrawing | undefined, b: TripDrawing | undefined): boolean {
@@ -137,7 +149,7 @@ const styles = stylex.create({
   },
   // Past the park's frame the look's paper goes on.
   ground: (paper: string) => ({ backgroundColor: paper }),
-  // For a page with no footer to carry the attribution.
+  // The attribution, in the map's corner.
   credit: {
     position: "absolute",
     right: 8,
@@ -231,8 +243,6 @@ export function MapCanvas({
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const [hover, setHover] = useState<Hover | null>(null);
   const [drawing, setDrawing] = useState<{ zoom: number; svg: string } | null>(null);
-  // How big handles and dots show, set as the map is drawn so they shrink with it.
-  const [ink, setInk] = useState(1);
   // The zoom on screen when the map was last drawn; numbered dots are sized and spread for it.
   const [shownK, setShownK] = useState(1);
   const tripRef = useRef(trip);
@@ -316,7 +326,9 @@ export function MapCanvas({
       if (markup === undefined) {
         markup = renderBaseMap(park, frame, lookRef.current.look, {
           zoom: z,
+          detail: detailZoom(k),
           nameScale: names,
+          numberScale: NUMBER_SCALE,
           trip: tripRef.current,
           ground: lookRef.current.ground && { ...lookRef.current.ground, laid: true },
         }).svg;
@@ -324,8 +336,6 @@ export function MapCanvas({
         byZoom.set(key, markup);
       }
       setDrawing((d) => (d?.zoom === z && d.svg === markup ? d : { zoom: z, svg: markup }));
-      // Zoomed in, handles keep their size.
-      setInk(k < 1 ? Math.min(1, k / z) : 1);
       setShownK(k);
     },
     [park, frame],
@@ -613,8 +623,8 @@ export function MapCanvas({
               fill="none"
               stroke={look.walk.stroke}
               strokeOpacity={0.9}
-              // Zoomed out the trail under it is thinner, so the highlight is too.
-              strokeWidth={6 * ink}
+              // The trail under it shows at `INK` of its width, so the highlight does too.
+              strokeWidth={6 * INK}
               strokeLinecap="round"
               strokeLinejoin="round"
               vectorEffect="non-scaling-stroke"
@@ -696,7 +706,7 @@ export function MapCanvas({
                 key={i}
                 d={`M${x} ${y}h0`}
                 stroke={m.color}
-                strokeWidth={12 * ink}
+                strokeWidth={12 * INK}
                 strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
               />
@@ -711,14 +721,14 @@ export function MapCanvas({
                 <path
                   d={d}
                   stroke={h.color}
-                  strokeWidth={16 * ink}
+                  strokeWidth={16 * INK}
                   strokeLinecap="round"
                   vectorEffect="non-scaling-stroke"
                 />
                 <path
                   d={d}
                   stroke="#ffffff"
-                  strokeWidth={8 * ink}
+                  strokeWidth={8 * INK}
                   strokeLinecap="round"
                   vectorEffect="non-scaling-stroke"
                 />

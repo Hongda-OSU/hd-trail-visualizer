@@ -173,7 +173,7 @@ function distToRing(p: XY, ring: XY[]): number {
  * `lakes`: the water on the map, its outlines in the map's pixels.
  * `keepClear`: where step numbers must not go, such as an export's
  * scale bar. `nameScale`: how much bigger than usual pins' names and
- * notes are drawn.
+ * notes are drawn. `numberScale`: the same for step numbers.
  */
 export function renderTrip(
   trip: TripDrawing,
@@ -183,8 +183,10 @@ export function renderTrip(
   lakes: { name?: string; ring: XY[] }[] = [],
   keepClear: Box[] = [],
   nameScale = 1,
+  numberScale = 1,
 ): TripLayers {
   const R = style.roughness;
+  const badge = BADGE * numberScale;
   const pinsAt = trip.pins.map((p) => proj.project(p.lngLat));
   const onLake = trip.pins.map((pin, i) => {
     const label = pin.label.trim().toLowerCase();
@@ -206,21 +208,22 @@ export function renderTrip(
     if (step.mode === "walk") {
       tries = BADGE_TRIES.flatMap((frac) => {
         const { at, dir } = along(path, frac);
-        const side: XY = [-dir[1] * BADGE_OFFSET, dir[0] * BADGE_OFFSET];
+        const offset = BADGE_OFFSET * numberScale;
+        const side: XY = [-dir[1] * offset, dir[0] * offset];
         return [[at[0] + side[0], at[1] + side[1]] as XY, [at[0] - side[0], at[1] - side[1]] as XY];
       });
     } else {
       const [a, b] = [path[0], path[path.length - 1]];
       const { apex, normal } = driveArc(a, b);
-      tries = [4, 4 + BADGE].map((d) => [apex[0] + normal[0] * d, apex[1] + normal[1] * d] as XY);
+      tries = [4, 4 + badge].map((d) => [apex[0] + normal[0] * d, apex[1] + normal[1] * d] as XY);
     }
     const placed = badges.map((b) => b.at);
     const at =
       tries.find(
         (p) =>
-          far(p, placed, BADGE + GAP) &&
-          far(p, pinsAt, (BADGE + PIN_DOT) / 2 + GAP) &&
-          keepClear.every((b) => !overlaps(box(p, BADGE / 2 + GAP), b)),
+          far(p, placed, badge + GAP) &&
+          far(p, pinsAt, (badge + PIN_DOT) / 2 + GAP) &&
+          keepClear.every((b) => !overlaps(box(p, badge / 2 + GAP), b)),
       ) ?? tries[0];
     const color = step.mode === "walk" ? style.walk.stroke : style.drive.stroke;
     badges.push({ n: i + 1, at, color });
@@ -265,18 +268,19 @@ export function renderTrip(
     pen.circle(x, y, PIN_DOT, { fill: style.ink, fillStyle: "solid", stroke: style.ink, roughness: 0.8 }),
   );
   const numbers = badges.map(({ n, at: [x, y], color }) => {
-    const circle = pen.circle(x, y, BADGE, {
+    const circle = pen.circle(x, y, badge, {
       fill: style.paper,
       fillStyle: "solid",
       stroke: color,
-      strokeWidth: 2.2,
-      roughness: style.badgeRoughness ?? 1.3 * R,
+      strokeWidth: 2.2 * numberScale,
+      // A smaller circle with the same wobble would come out lumpy.
+      roughness: (style.badgeRoughness ?? 1.3 * R) * Math.min(1, numberScale),
     });
     const text = attrs({
       x,
-      y: y + BADGE * 0.24,
+      y: y + badge * 0.24,
       "font-family": fontFamily(style, String(n)),
-      "font-size": BADGE * 0.72,
+      "font-size": badge * 0.72,
       "font-weight": style.latinBold,
       fill: color,
       "text-anchor": "middle",
@@ -288,7 +292,7 @@ export function renderTrip(
     lines: lines.join(""),
     marks: dots.join("") + numbers.join(""),
     labels: trip.pins.map((p, i) => pinLabel(style, p, pinsAt[i], onLake[i], nameScale)).filter((l): l is Label => !!l),
-    avoid: [...badges.map((b) => box(b.at, BADGE / 2)), ...dotsAt.map((p) => box(p, PIN_DOT / 2 + 2))],
+    avoid: [...badges.map((b) => box(b.at, badge / 2)), ...dotsAt.map((p) => box(p, PIN_DOT / 2 + 2))],
     keepOff: steps.flatMap((s) => {
       if (!s) return [];
       if (s.step.mode === "walk") return sample(s.path);
