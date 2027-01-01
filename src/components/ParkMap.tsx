@@ -2,7 +2,7 @@
 // park's figures, routes and trips in a panel beside it.
 import { useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { api, day, errorText, type ParkSummary, type TripEntry } from "../api";
+import { api, errorText, type ParkSummary, type TripEntry } from "../api";
 import type { Parks } from "../hooks/useParks";
 import { useRecent } from "../hooks/useRecent";
 import { useTrips } from "../hooks/useTrips";
@@ -70,7 +70,7 @@ export const mapPage = stylex.create({
 
 const styles = stylex.create({
   status: { flexGrow: "0", flexShrink: "1", flexBasis: "380px", minWidth: 0 },
-  // The name and the data's date on one line, as on the home page's toolbar.
+  // The park's name, as on the home page's toolbar.
   title: {
     display: "flex",
     alignItems: "baseline",
@@ -88,7 +88,6 @@ const styles = stylex.create({
     overflow: "hidden",
     textOverflow: "ellipsis",
   },
-  date: { fontSize: 13, color: colors.muted, whiteSpace: "nowrap" },
   body: { flexGrow: "1", flexShrink: "1", flexBasis: 0, minHeight: 0, display: "flex" },
 });
 
@@ -145,7 +144,6 @@ export function ParkMap({
           <h1 title={current.osmId} {...stylex.props(styles.name)}>
             {current.name}
           </h1>
-          <span {...stylex.props(styles.date)}>OSM 数据 {day(current.osmBase)}</span>
         </div>
         {dl && (
           <div {...stylex.props(styles.status)}>
@@ -166,6 +164,7 @@ export function ParkMap({
           <MapCanvas park={park} focus={focus} credit highlight={lit ?? undefined} />
           <ParkInfo
             summary={summary}
+            osmBase={current.osmBase}
             routes={routes}
             trips={here}
             onHighlight={setLit}

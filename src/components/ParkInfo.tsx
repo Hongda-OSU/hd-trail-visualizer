@@ -1,8 +1,9 @@
 // The park page's side panel, like a maps app's place card: how often
 // the park was visited and what it holds, its waymarked routes, which
 // light up on the map under the pointer, and the trips made there.
+import { useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { km, trailKm, type ParkSummary, type TripEntry } from "../api";
+import { day, km, trailKm, type ParkSummary, type TripEntry } from "../api";
 import type { ParkRoute } from "../map/routes";
 import { ui } from "../ui";
 import { colors } from "../tokens.stylex";
@@ -31,10 +32,12 @@ const styles = stylex.create({
   figure: { fontSize: 20, fontWeight: 700, fontVariantNumeric: "tabular-nums" },
   unit: { marginLeft: 3, fontSize: 12, color: colors.muted },
   label: { fontSize: 12, color: colors.muted },
-  section: { display: "flex", flexDirection: "column", gap: 4 },
+  // A heading and its list, a little apart.
+  section: { display: "flex", flexDirection: "column", gap: 8 },
   head: { display: "flex", alignItems: "baseline", gap: 6, paddingInline: 8, fontSize: 13, fontWeight: 600 },
   count: { fontSize: 12, fontWeight: 400, color: colors.muted },
-  list: { listStyle: "none", margin: 0, padding: 0 },
+  // Rows sit a step in from their heading, so the heading reads as their parent.
+  list: { listStyle: "none", margin: 0, paddingBlock: 0, paddingRight: 0, paddingLeft: 12 },
   row: {
     display: "flex",
     alignItems: "center",
@@ -50,6 +53,9 @@ const styles = stylex.create({
     backgroundColor: { default: "transparent", ":hover": colors.hover },
   },
   trip: { cursor: "pointer" },
+  // A route is not a button: its row stays as it is under the pointer,
+  // which turns into a hand (the user's choice) as the route lights up.
+  route: { color: colors.text, backgroundColor: "transparent", cursor: "pointer" },
   // A route's number in a thin ring, as the map writes "Trail 8"; empty without one.
   number: {
     flexGrow: 0,
@@ -68,6 +74,8 @@ const styles = stylex.create({
     fontVariantNumeric: "tabular-nums",
   },
   noNumber: { borderColor: colors.border },
+  // The route under the pointer: its ring fills with the walk colour, as its line does on the map.
+  numberLit: { borderColor: colors.accent, backgroundColor: colors.accent, color: colors.onAccent },
   name: {
     flexGrow: 1,
     flexShrink: 1,
@@ -83,23 +91,38 @@ const styles = stylex.create({
     color: { default: colors.muted, ":hover": "inherit" },
     fontVariantNumeric: "tabular-nums",
   },
-  none: { paddingInline: 8 },
+  quietRoute: { color: colors.muted },
+  // How old the park's data is: the panel's last line, in the page's bottom right corner.
+  data: {
+    marginTop: "auto",
+    paddingInline: 8,
+    textAlign: "right",
+    fontSize: 12,
+    color: colors.muted,
+    fontVariantNumeric: "tabular-nums",
+  },
+  none: { paddingRight: 8, paddingLeft: 20 },
 });
 
 export function ParkInfo({
   summary,
+  osmBase,
   routes,
   trips,
   onHighlight,
   onOpenTrip,
 }: {
   summary: ParkSummary;
+  /** When OpenStreetMap's data for the park was current. */
+  osmBase: string;
   routes: ParkRoute[];
   /** This park's trips, newest first. */
   trips: Trip[];
   onHighlight: (wayIds: string[] | null) => void;
   onOpenTrip: (t: Trip) => void;
 }) {
+  // The route under the pointer, by its place in the list.
+  const [lit, setLit] = useState<number | null>(null);
   // trailKm writes "225 km": the figure, then its unit.
   const [trail, trailUnit] = trailKm(summary.trailMeters).split(" ");
   return (
@@ -122,17 +145,24 @@ export function ParkInfo({
               // Pointing at a route lights it up on the map; there is nothing to click.
               <li
                 key={i}
-                onMouseEnter={() => onHighlight(r.wayIds)}
-                onMouseLeave={() => onHighlight(null)}
-                {...stylex.props(styles.row)}
+                onMouseEnter={() => {
+                  setLit(i);
+                  onHighlight(r.wayIds);
+                }}
+                onMouseLeave={() => {
+                  setLit(null);
+                  onHighlight(null);
+                }}
+                {...stylex.props(styles.row, styles.route)}
               >
-                <span aria-hidden="true" {...stylex.props(styles.number, !r.number && styles.noNumber)}>
+                <span
+                  aria-hidden="true"
+                  {...stylex.props(styles.number, !r.number && styles.noNumber, lit === i && styles.numberLit)}
+                >
                   {r.number}
                 </span>
-                <span title={r.name ? r.label : undefined} {...stylex.props(styles.name)}>
-                  {r.name ?? r.label}
-                </span>
-                <span {...stylex.props(styles.quiet)}>{km(r.meters)}</span>
+                <span {...stylex.props(styles.name)}>{r.name ?? r.label}</span>
+                <span {...stylex.props(styles.quiet, styles.quietRoute)}>{km(r.meters)}</span>
               </li>
             ))}
           </ul>
@@ -158,6 +188,7 @@ export function ParkInfo({
           </ul>
         )}
       </section>
+      <p {...stylex.props(ui.note, styles.data)}>OSM 数据 {day(osmBase)}</p>
     </aside>
   );
 }
